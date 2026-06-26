@@ -1,0 +1,21 @@
+<Window
+    x:Class="PandaWOW.Launcher.Views.GeneralNotesWindow"
+    x:DataType="vm:GeneralNotesWindowViewModel"
+    xmlns="https://github.com/avaloniaui"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:controls="using:PandaWOW.Launcher.Views"
+    xmlns:vm="using:PandaWOW.Launcher.ViewModels"
+    Title="{Binding Title}"
+    Width="920"
+    Height="640"
+    MinWidth="760"
+    MinHeight="520"
+    Background="#0B0F17"
+    WindowStartupLocation="CenterOwner">
+  <Window.DataTemplates>
+    <DataTemplate DataType="vm:NotesEditorViewModel">
+      <controls:NotesEditorView />
+    </DataTemplate>
+  </Window.DataTemplates>
+  <ContentControl Content="{Binding Editor}" Margin="18" />
+</Window>

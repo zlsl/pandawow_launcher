@@ -1,0 +1,86 @@
+<UserControl
+    x:Class="PandaWOW.Launcher.Views.NotesEditorView"
+    x:DataType="vm:NotesEditorViewModel"
+    xmlns="https://github.com/avaloniaui"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:vm="using:PandaWOW.Launcher.ViewModels">
+  <Grid RowDefinitions="Auto,*" RowSpacing="12">
+    <Border Classes="guildPanel" Padding="14,12">
+      <Grid ColumnDefinitions="*,Auto,Auto,Auto" ColumnSpacing="10">
+        <StackPanel Spacing="4">
+          <TextBlock Classes="charactersSectionLabel" Text="СТАТУС" />
+          <TextBlock
+              Classes="guildMeta"
+              Foreground="#F0A060"
+              Text="{Binding StatusText}"
+              IsVisible="{Binding IsGameRunning}"
+              TextWrapping="Wrap" />
+          <TextBlock
+              Classes="guildMeta"
+              Text="{Binding StatusText}"
+              IsVisible="{Binding IsNotGameRunning}"
+              TextWrapping="Wrap" />
+        </StackPanel>
+        <Button
+            Grid.Column="1"
+            Classes="searchButton"
+            Command="{Binding NewNoteCommand}"
+            Content="Новая" />
+        <Button
+            Grid.Column="2"
+            Classes="searchButton"
+            Command="{Binding DeleteNoteCommand}"
+            Content="Удалить" />
+        <Button
+            Grid.Column="3"
+            Classes="searchButton"
+            Command="{Binding SaveCommand}"
+            Content="Сохранить" />
+      </Grid>
+    </Border>
+
+    <Grid Grid.Row="1" ColumnDefinitions="280,*" ColumnSpacing="14">
+      <Border Classes="guildPanel" Padding="10">
+        <Grid RowDefinitions="Auto,*">
+          <TextBlock Classes="charactersSectionLabel" Text="СПИСОК" Margin="4,4,4,10" />
+          <ListBox
+              Grid.Row="1"
+              ItemsSource="{Binding Notes}"
+              SelectedItem="{Binding SelectedNote, Mode=TwoWay}">
+            <ListBox.ItemTemplate>
+              <DataTemplate x:DataType="vm:NoteItemViewModel">
+                <Border Margin="0,2" Padding="10,8">
+                  <StackPanel Spacing="4">
+                    <TextBlock Classes="guildMemberName" Text="{Binding Title}" TextTrimming="CharacterEllipsis" />
+                    <TextBlock Classes="guildMeta" Text="{Binding Preview}" TextTrimming="CharacterEllipsis" MaxHeight="36" />
+                    <TextBlock Classes="guildMeta" Text="{Binding UpdatedText}" />
+                  </StackPanel>
+                </Border>
+              </DataTemplate>
+            </ListBox.ItemTemplate>
+          </ListBox>
+        </Grid>
+      </Border>
+
+      <Border Grid.Column="1" Classes="guildPanel" Padding="16">
+        <Grid RowDefinitions="Auto,Auto,*" RowSpacing="12" IsEnabled="{Binding CanEdit}">
+          <StackPanel Spacing="8">
+            <TextBlock Classes="charactersSectionLabel" Text="ЗАГОЛОВОК" />
+            <TextBox
+                Text="{Binding EditTitle, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                PlaceholderText="Заголовок заметки" />
+          </StackPanel>
+          <StackPanel Grid.Row="1" Spacing="8">
+            <TextBlock Classes="charactersSectionLabel" Text="ТЕКСТ" />
+          </StackPanel>
+          <TextBox
+              Grid.Row="2"
+              AcceptsReturn="True"
+              TextWrapping="Wrap"
+              Text="{Binding EditBody, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+              PlaceholderText="Текст заметки" />
+        </Grid>
+      </Border>
+    </Grid>
+  </Grid>
+</UserControl>

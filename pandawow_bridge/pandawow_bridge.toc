@@ -1,0 +1,10 @@
+## Interface: 50400
+## Title: PandaWoW Bridge
+## Notes: Exports character data for PandaWOW Launcher
+## Author: zlsl
+## Version: 2.4.4
+## SavedVariables: PandaWOWBridgePayload, PandaWOWBridgeNotes
+
+pandawow_bridge.lua
+pandawow_bridge_notes.lua
+pandawow_bridge_notes_ui.lua

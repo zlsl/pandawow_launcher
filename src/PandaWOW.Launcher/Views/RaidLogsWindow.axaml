@@ -1,0 +1,561 @@
+<Window
+    x:Class="PandaWOW.Launcher.Views.RaidLogsWindow"
+    x:DataType="vm:RaidLogsWindowViewModel"
+    xmlns="https://github.com/avaloniaui"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:vm="using:PandaWOW.Launcher.ViewModels"
+    Title="Логи рейдов · PandaWOW"
+    Icon="avares://PandaWOW.Launcher/Assets/app.ico"
+    Width="1320"
+    Height="860"
+    MinWidth="1100"
+    MinHeight="700"
+    Background="#090C12"
+    WindowStartupLocation="CenterOwner">
+
+  <Window.Styles>
+    <Style Selector="Border.panel">
+      <Setter Property="Background" Value="#E5111721" />
+      <Setter Property="BorderBrush" Value="#253345" />
+      <Setter Property="BorderThickness" Value="1" />
+      <Setter Property="CornerRadius" Value="12" />
+    </Style>
+    <Style Selector="TextBlock.caption">
+      <Setter Property="Foreground" Value="#8794A8" />
+      <Setter Property="FontSize" Value="12" />
+    </Style>
+    <Style Selector="TextBlock.heading">
+      <Setter Property="Foreground" Value="#F2E5CC" />
+      <Setter Property="FontSize" Value="25" />
+      <Setter Property="FontWeight" Value="Bold" />
+    </Style>
+    <Style Selector="Button.raidNav">
+      <Setter Property="HorizontalContentAlignment" Value="Left" />
+      <Setter Property="Padding" Value="10,8" />
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="BorderThickness" Value="0" />
+    </Style>
+    <Style Selector="Button.raidNav:pointerover">
+      <Setter Property="Background" Value="#253044" />
+    </Style>
+    <Style Selector="Button.row">
+      <Setter Property="Padding" Value="12" />
+      <Setter Property="HorizontalAlignment" Value="Stretch" />
+      <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+      <Setter Property="Background" Value="#B3121823" />
+      <Setter Property="BorderBrush" Value="#253345" />
+      <Setter Property="BorderThickness" Value="0,0,0,1" />
+      <Setter Property="CornerRadius" Value="0" />
+    </Style>
+    <Style Selector="Button.row:pointerover">
+      <Setter Property="Background" Value="#E51D2736" />
+    </Style>
+    <Style Selector="Button.small">
+      <Setter Property="Padding" Value="12,7" />
+      <Setter Property="Background" Value="#222D3D" />
+      <Setter Property="BorderBrush" Value="#46566D" />
+      <Setter Property="BorderThickness" Value="1" />
+      <Setter Property="CornerRadius" Value="8" />
+    </Style>
+    <Style Selector="ItemsControl.tableItems > ContentPresenter">
+      <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+    </Style>
+    <Style Selector="Border.tableHeader">
+      <Setter Property="Background" Value="#F01A2230" />
+      <Setter Property="BorderBrush" Value="#34445B" />
+      <Setter Property="BorderThickness" Value="0,0,0,1" />
+      <Setter Property="Padding" Value="12,10" />
+    </Style>
+    <Style Selector="Border.searchPopup">
+      <Setter Property="Background" Value="#FC111823" />
+      <Setter Property="BorderBrush" Value="#53647B" />
+      <Setter Property="BorderThickness" Value="1" />
+      <Setter Property="CornerRadius" Value="9" />
+      <Setter Property="BoxShadow" Value="0 12 28 0 #B0000000" />
+      <Setter Property="Padding" Value="6" />
+    </Style>
+  </Window.Styles>
+
+  <Grid>
+    <Border>
+      <Border.Background>
+        <LinearGradientBrush StartPoint="0%,0%" EndPoint="100%,100%">
+          <GradientStop Offset="0" Color="#121A27" />
+          <GradientStop Offset="0.55" Color="#090D14" />
+          <GradientStop Offset="1" Color="#18110A" />
+        </LinearGradientBrush>
+      </Border.Background>
+    </Border>
+
+    <Grid RowDefinitions="72,*">
+      <Border Background="#E40C111A" BorderBrush="#263248" BorderThickness="0,0,0,1">
+        <Grid Margin="24,0" ColumnDefinitions="Auto,*,Auto" ColumnSpacing="18">
+          <Button
+              Classes="small"
+              VerticalAlignment="Center"
+              Command="{Binding BackCommand}"
+              Content="← Назад"
+              IsVisible="{Binding !IsLatest}" />
+          <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
+            <TextBlock Classes="heading" Text="{Binding Title}" />
+            <TextBlock Classes="caption" Text="{Binding Subtitle}" />
+          </StackPanel>
+          <StackPanel Grid.Column="2" VerticalAlignment="Center" Orientation="Horizontal" Spacing="10">
+            <Grid Width="280">
+              <TextBox
+                  x:Name="PlayerSearchBox"
+                  Width="280"
+                  Text="{Binding SearchText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                  PlaceholderText="Поиск игрока (от 3 символов)" />
+              <Popup
+                  IsOpen="{Binding HasSearchResults}"
+                  IsLightDismissEnabled="True"
+                  Placement="Bottom"
+                  PlacementTarget="{Binding #PlayerSearchBox}"
+                  VerticalOffset="6">
+                <Border
+                    Width="380"
+                    MaxHeight="330"
+                    Classes="searchPopup">
+                  <ScrollViewer>
+                    <ItemsControl Classes="tableItems" ItemsSource="{Binding SearchResults}">
+                      <ItemsControl.ItemTemplate>
+                        <DataTemplate x:DataType="vm:RaidSearchResultViewModel">
+                          <Button
+                              Classes="raidNav"
+                              HorizontalAlignment="Stretch"
+                              Command="{Binding $parent[ItemsControl].DataContext.OpenSearchResultCommand}"
+                              CommandParameter="{Binding}">
+                            <Grid ColumnDefinitions="34,*,Auto" ColumnSpacing="10">
+                              <Border Width="32" Height="32" CornerRadius="6" ClipToBounds="True">
+                                <Image Source="{Binding Icon}" Stretch="UniformToFill" />
+                              </Border>
+                              <TextBlock
+                                  Grid.Column="1"
+                                  VerticalAlignment="Center"
+                                  Foreground="{Binding ClassColor}"
+                                  FontWeight="SemiBold"
+                                  Text="{Binding PlayerName}" />
+                              <TextBlock
+                                  Grid.Column="2"
+                                  VerticalAlignment="Center"
+                                  Classes="caption"
+                                  Text="{Binding Realm}" />
+                            </Grid>
+                          </Button>
+                        </DataTemplate>
+                      </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                  </ScrollViewer>
+                </Border>
+              </Popup>
+            </Grid>
+            <Button Classes="small" Command="{Binding RefreshCommand}" Content="↻ Обновить" />
+          </StackPanel>
+        </Grid>
+      </Border>
+
+      <Grid Grid.Row="1" Margin="16" ColumnDefinitions="270,*" ColumnSpacing="14">
+        <Border Classes="panel" Padding="12">
+          <Grid RowDefinitions="Auto,*">
+            <TextBlock Classes="caption" Text="РЕЙДЫ И БОССЫ" />
+            <ScrollViewer Grid.Row="1" Margin="0,10,0,0">
+              <ItemsControl ItemsSource="{Binding RaidGroups}">
+                <ItemsControl.ItemTemplate>
+                  <DataTemplate x:DataType="vm:RaidGroupViewModel">
+                    <Expander IsExpanded="True" Margin="0,0,0,8">
+                      <Expander.Header>
+                        <Grid Height="68">
+                          <Image Source="{Binding Cover}" Stretch="UniformToFill" Opacity="0.68" />
+                          <Border Background="#65070A10" />
+                          <TextBlock
+                              Margin="14,0,34,0"
+                              VerticalAlignment="Center"
+                              Foreground="#FFFFFF"
+                              FontSize="16"
+                              FontWeight="Bold"
+                              Text="{Binding Name}"
+                              TextWrapping="Wrap" />
+                        </Grid>
+                      </Expander.Header>
+                      <ItemsControl Classes="tableItems" ItemsSource="{Binding Bosses}">
+                        <ItemsControl.ItemTemplate>
+                          <DataTemplate x:DataType="vm:RaidBossItemViewModel">
+                            <Button
+                                Height="58"
+                                Classes="raidNav"
+                                Command="{Binding $parent[Window].DataContext.OpenRankingCommand}"
+                                CommandParameter="{Binding}">
+                              <Grid ColumnDefinitions="72,*" ColumnSpacing="8">
+                                <Image
+                                    Width="68"
+                                    Height="44"
+                                    Source="{Binding Icon}"
+                                    Stretch="Uniform" />
+                                <TextBlock
+                                    Grid.Column="1"
+                                    VerticalAlignment="Center"
+                                    Foreground="#E8EDF5"
+                                    FontSize="14"
+                                    Text="{Binding Name}"
+                                    TextWrapping="Wrap" />
+                              </Grid>
+                            </Button>
+                          </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                      </ItemsControl>
+                    </Expander>
+                  </DataTemplate>
+                </ItemsControl.ItemTemplate>
+              </ItemsControl>
+            </ScrollViewer>
+          </Grid>
+        </Border>
+
+        <Border Grid.Column="1" Classes="panel" ClipToBounds="True">
+          <Grid RowDefinitions="Auto,Auto,*">
+            <Grid Height="118" IsVisible="{Binding !IsLatest}">
+              <Image Source="{Binding HeroImage}" Stretch="UniformToFill" Opacity="0.52" />
+              <Border>
+                <Border.Background>
+                  <LinearGradientBrush StartPoint="0%,0%" EndPoint="100%,0%">
+                    <GradientStop Offset="0" Color="#E80D131D" />
+                    <GradientStop Offset="1" Color="#40101520" />
+                  </LinearGradientBrush>
+                </Border.Background>
+              </Border>
+              <StackPanel Margin="22" VerticalAlignment="Center">
+                <TextBlock Classes="heading" Text="{Binding Title}" />
+                <TextBlock Foreground="#CAD3E0" Text="{Binding Subtitle}" />
+              </StackPanel>
+            </Grid>
+
+            <Grid Grid.Row="1" Margin="14" ColumnDefinitions="Auto,Auto,Auto,Auto,*,Auto" ColumnSpacing="10">
+              <ComboBox
+                  Width="135"
+                  ItemsSource="{Binding Difficulties}"
+                  SelectedItem="{Binding SelectedDifficulty, Mode=TwoWay}" />
+              <ComboBox
+                  Grid.Column="1"
+                  Width="160"
+                  ItemsSource="{Binding Realms}"
+                  SelectedItem="{Binding SelectedRealm, Mode=TwoWay}"
+                  IsVisible="{Binding ShowPagedFilters}" />
+              <ComboBox
+                  Grid.Column="2"
+                  Width="130"
+                  ItemsSource="{Binding Roles}"
+                  SelectedItem="{Binding SelectedRole, Mode=TwoWay}"
+                  IsVisible="{Binding IsEncounter}" />
+              <ComboBox
+                  Grid.Column="3"
+                  Width="220"
+                  ItemsSource="{Binding Classes}"
+                  SelectedItem="{Binding SelectedClass, Mode=TwoWay}"
+                  IsVisible="{Binding IsEncounter}" />
+              <Button
+                  Grid.Column="5"
+                  Classes="small"
+                  Command="{Binding ToggleMetricCommand}"
+                  Content="{Binding Metric}"
+                  IsVisible="{Binding !IsLatest}" />
+            </Grid>
+
+            <Grid Grid.Row="2">
+              <Grid RowDefinitions="Auto,*" IsVisible="{Binding IsLatest}">
+                <Border Classes="tableHeader">
+                  <Grid ColumnDefinitions="52,1.3*,1.15*,90,1.1*,80" ColumnSpacing="12">
+                    <TextBlock Grid.Column="1" Classes="caption" Text="БОСС / ВРЕМЯ" />
+                    <TextBlock Grid.Column="2" Classes="caption" Text="ГРУППА" />
+                    <TextBlock Grid.Column="3" Classes="caption" Text="СЛОЖНОСТЬ" />
+                    <TextBlock Grid.Column="4" Classes="caption" Text="ИГРОВОЙ МИР" />
+                    <TextBlock Grid.Column="5" Classes="caption" Text="БОЙ" />
+                  </Grid>
+                </Border>
+                <ScrollViewer Grid.Row="1">
+                  <ItemsControl Classes="tableItems" ItemsSource="{Binding Logs}">
+                    <ItemsControl.ItemTemplate>
+                      <DataTemplate x:DataType="vm:RaidLogRowViewModel">
+                        <Button
+                            Classes="row"
+                            Command="{Binding $parent[ItemsControl].DataContext.OpenLogCommand}"
+                            CommandParameter="{Binding}">
+                          <Grid ColumnDefinitions="52,1.3*,1.15*,90,1.1*,80" ColumnSpacing="12">
+                            <Border Width="48" Height="34" CornerRadius="6" ClipToBounds="True">
+                              <Image Source="{Binding Icon}" Stretch="UniformToFill" />
+                            </Border>
+                            <StackPanel Grid.Column="1">
+                              <TextBlock Foreground="#F3E3C6" FontWeight="SemiBold" Text="{Binding Boss}" TextTrimming="CharacterEllipsis" />
+                              <TextBlock Classes="caption" Text="{Binding Date}" />
+                            </StackPanel>
+                            <TextBlock Grid.Column="2" VerticalAlignment="Center" Text="{Binding Guild}" TextTrimming="CharacterEllipsis" />
+                            <TextBlock Grid.Column="3" VerticalAlignment="Center" Foreground="#E8B45C" Text="{Binding Difficulty}" />
+                            <TextBlock Grid.Column="4" VerticalAlignment="Center" Classes="caption" Text="{Binding Realm}" TextTrimming="CharacterEllipsis" />
+                            <TextBlock Grid.Column="5" VerticalAlignment="Center" Text="{Binding Duration}" />
+                          </Grid>
+                        </Button>
+                      </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                  </ItemsControl>
+                </ScrollViewer>
+              </Grid>
+
+              <Grid RowDefinitions="Auto,*" IsVisible="{Binding IsEncounter}">
+                <Border Classes="tableHeader">
+                  <Grid ColumnDefinitions="58,34,34,2*,130,100,100" ColumnSpacing="10">
+                    <TextBlock Classes="caption" Text="МЕСТО" />
+                    <TextBlock Grid.Column="3" Classes="caption" Text="ИГРОК" />
+                    <TextBlock Grid.Column="4" Classes="caption" Text="{Binding Metric}" />
+                    <TextBlock Grid.Column="5" Classes="caption" Text="УРОВЕНЬ" />
+                    <TextBlock Grid.Column="6" Classes="caption" Text="ВРЕМЯ" />
+                  </Grid>
+                </Border>
+                <ScrollViewer Grid.Row="1" HorizontalScrollBarVisibility="Disabled">
+                  <ItemsControl Classes="tableItems" ItemsSource="{Binding Rankings}">
+                    <ItemsControl.ItemTemplate>
+                      <DataTemplate x:DataType="vm:RaidRankingRowViewModel">
+                        <Button
+                            Classes="row"
+                            Command="{Binding $parent[ItemsControl].DataContext.OpenRankingRowCommand}"
+                            CommandParameter="{Binding}">
+                          <Grid ColumnDefinitions="58,34,34,2*,130,100,100" ColumnSpacing="10">
+                            <TextBlock VerticalAlignment="Center" Foreground="#E8B45C" Text="{Binding Rank}" />
+                            <Image Grid.Column="1" Width="28" Height="28" Source="{Binding ClassIcon}" />
+                            <Image Grid.Column="2" Width="28" Height="28" Source="{Binding SpecIcon}" />
+                            <TextBlock Grid.Column="3" VerticalAlignment="Center" Foreground="{Binding ClassColor}" FontWeight="Bold" Text="{Binding PlayerName}" TextTrimming="CharacterEllipsis" />
+                            <TextBlock Grid.Column="4" VerticalAlignment="Center" FontSize="17" FontWeight="Bold" Text="{Binding Value}" />
+                            <TextBlock Grid.Column="5" VerticalAlignment="Center" Classes="caption" Text="{Binding ItemLevel, StringFormat=ilvl {0}}" />
+                            <TextBlock Grid.Column="6" VerticalAlignment="Center" Text="{Binding Duration}" />
+                          </Grid>
+                        </Button>
+                      </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                  </ItemsControl>
+                </ScrollViewer>
+              </Grid>
+
+              <Grid RowDefinitions="Auto,Auto,*" IsVisible="{Binding IsFight}">
+                <Grid Margin="12,0,12,12" ColumnDefinitions="*,*" ColumnSpacing="12">
+                  <Border Classes="panel" Padding="14" Background="#E4263034">
+                    <Grid RowDefinitions="Auto,Auto" ColumnDefinitions="*,*,*">
+                      <TextBlock Classes="caption" Text="УБИТ В" />
+                      <TextBlock Grid.Column="1" HorizontalAlignment="Center" Classes="caption" Text="ДЛИТЕЛЬНОСТЬ" />
+                      <TextBlock Grid.Column="2" HorizontalAlignment="Right" Classes="caption" Text="СЛОЖНОСТЬ" />
+                      <TextBlock Grid.Row="1" Margin="0,10,0,0" Text="{Binding FightKilledAt}" />
+                      <TextBlock Grid.Row="1" Grid.Column="1" Margin="0,10,0,0" HorizontalAlignment="Center" Text="{Binding FightDuration}" />
+                      <TextBlock Grid.Row="1" Grid.Column="2" Margin="0,10,0,0" HorizontalAlignment="Right" Foreground="#E8B45C" Text="{Binding FightDifficulty}" />
+                    </Grid>
+                  </Border>
+                  <Border Grid.Column="1" Classes="panel" Padding="14" Background="#E4263034">
+                    <Grid RowDefinitions="Auto,Auto,Auto" ColumnDefinitions="*,*,*">
+                      <TextBlock Grid.ColumnSpan="3" HorizontalAlignment="Right" FontWeight="Bold" Text="{Binding FightGroup}" />
+                      <TextBlock Grid.Row="1" Margin="0,10,0,0" Classes="caption" Text="СРЕДНИЙ ILVL" />
+                      <TextBlock Grid.Row="1" Grid.Column="1" Margin="0,10,0,0" HorizontalAlignment="Center" Classes="caption" Text="ВАЙПЫ" />
+                      <TextBlock Grid.Row="1" Grid.Column="2" Margin="0,10,0,0" HorizontalAlignment="Right" Classes="caption" Text="СМЕРТИ" />
+                      <TextBlock Grid.Row="2" Margin="0,7,0,0" Text="{Binding FightAverageItemLevel}" />
+                      <TextBlock Grid.Row="2" Grid.Column="1" Margin="0,7,0,0" HorizontalAlignment="Center" Text="{Binding FightWipes}" />
+                      <TextBlock Grid.Row="2" Grid.Column="2" Margin="0,7,0,0" HorizontalAlignment="Right" Text="{Binding FightDeaths}" />
+                    </Grid>
+                  </Border>
+                </Grid>
+                <Border Grid.Row="1" Classes="tableHeader">
+                  <Grid ColumnDefinitions="52,28,28,28,*,190,72,140" ColumnSpacing="8">
+                    <TextBlock Classes="caption" Text="РАНГ" />
+                    <TextBlock Grid.Column="4" Classes="caption" Text="ПЕРСОНАЖ / БАР" />
+                    <TextBlock Grid.Column="5" Classes="caption" Text="ТАЛАНТЫ" />
+                    <TextBlock Grid.Column="6" Classes="caption" Text="ТРИНИ" />
+                    <TextBlock Grid.Column="7" HorizontalAlignment="Right" Classes="caption" Text="{Binding Metric}" />
+                  </Grid>
+                </Border>
+                <ScrollViewer Grid.Row="2" HorizontalScrollBarVisibility="Disabled">
+                  <ItemsControl Classes="tableItems" ItemsSource="{Binding FightPlayers}">
+                    <ItemsControl.ItemTemplate>
+                      <DataTemplate x:DataType="vm:RaidFightPlayerRowViewModel">
+                        <Button
+                            Classes="row"
+                            Padding="10,7"
+                            Command="{Binding $parent[ItemsControl].DataContext.OpenFightPlayerCommand}"
+                            CommandParameter="{Binding}">
+                          <Grid ColumnDefinitions="52,28,28,28,*,190,72,140" ColumnSpacing="8">
+                            <TextBlock VerticalAlignment="Center" Foreground="#E8B45C" Text="{Binding Rank}" />
+                            <Image Grid.Column="1" Width="24" Height="24" Source="{Binding RaceIcon}" />
+                            <Image Grid.Column="2" Width="24" Height="24" Source="{Binding ClassIcon}" />
+                            <Image Grid.Column="3" Width="24" Height="24" Source="{Binding SpecIcon}" />
+                            <Grid Grid.Column="4" Height="40" RowDefinitions="Auto,6" RowSpacing="5">
+                              <StackPanel
+                                  VerticalAlignment="Center"
+                                  Orientation="Horizontal"
+                                  Spacing="8">
+                                <TextBlock Foreground="#FFFFFF" FontWeight="Bold" Text="{Binding ItemLevel}" />
+                                <TextBlock Foreground="#FFFFFF" FontWeight="Bold" Text="{Binding PlayerName}" TextTrimming="CharacterEllipsis" />
+                              </StackPanel>
+                              <ProgressBar
+                                  Grid.Row="1"
+                                  Height="4"
+                                  VerticalAlignment="Center"
+                                  Minimum="0"
+                                  Maximum="100"
+                                  Value="{Binding BarPercent}"
+                                  Foreground="{Binding ClassColor}"
+                                  Background="#303946"
+                                  CornerRadius="2" />
+                            </Grid>
+                            <ItemsControl Grid.Column="5" ItemsSource="{Binding Talents}">
+                              <ItemsControl.ItemsPanel>
+                                <ItemsPanelTemplate>
+                                  <StackPanel Orientation="Horizontal" Spacing="3" />
+                                </ItemsPanelTemplate>
+                              </ItemsControl.ItemsPanel>
+                              <ItemsControl.ItemTemplate>
+                                <DataTemplate x:DataType="vm:RaidAbilityIconViewModel">
+                                  <Border
+                                      Width="27"
+                                      Height="27"
+                                      Background="#2D3745"
+                                      CornerRadius="5"
+                                      ClipToBounds="True"
+                                      ToolTip.Tip="{Binding Tooltip}">
+                                    <Image Source="{Binding Icon}" Stretch="UniformToFill" />
+                                  </Border>
+                                </DataTemplate>
+                              </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                            <ItemsControl Grid.Column="6" ItemsSource="{Binding Trinkets}">
+                              <ItemsControl.ItemsPanel>
+                                <ItemsPanelTemplate>
+                                  <StackPanel Orientation="Horizontal" Spacing="4" />
+                                </ItemsPanelTemplate>
+                              </ItemsControl.ItemsPanel>
+                              <ItemsControl.ItemTemplate>
+                                <DataTemplate x:DataType="vm:RaidAbilityIconViewModel">
+                                  <Border
+                                      Width="30"
+                                      Height="30"
+                                      Background="#2D3745"
+                                      CornerRadius="6"
+                                      ClipToBounds="True"
+                                      ToolTip.Tip="{Binding Tooltip}">
+                                    <Image Source="{Binding Icon}" Stretch="UniformToFill" />
+                                  </Border>
+                                </DataTemplate>
+                              </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                            <TextBlock
+                                Grid.Column="7"
+                                HorizontalAlignment="Right"
+                                VerticalAlignment="Center"
+                                FontWeight="SemiBold"
+                                Text="{Binding Value}" />
+                          </Grid>
+                        </Button>
+                      </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                  </ItemsControl>
+                </ScrollViewer>
+              </Grid>
+
+              <ScrollViewer IsVisible="{Binding IsPlayer}">
+                <StackPanel Margin="14" Spacing="16">
+                  <TextBlock Foreground="#E8B45C" FontSize="16" FontWeight="Bold" Text="ЛУЧШИЕ РЕЗУЛЬТАТЫ" />
+                  <Border Classes="tableHeader" Margin="0,0,0,-16">
+                    <Grid ColumnDefinitions="2*,1.5*,80,110,90" ColumnSpacing="12">
+                      <TextBlock Classes="caption" Text="БОСС" />
+                      <TextBlock Grid.Column="1" Classes="caption" Text="РЕЙД" />
+                      <TextBlock Grid.Column="2" Classes="caption" Text="РАНГ" />
+                      <TextBlock Grid.Column="3" Classes="caption" Text="{Binding Metric}" />
+                      <TextBlock Grid.Column="4" Classes="caption" Text="УБИЙСТВА" />
+                    </Grid>
+                  </Border>
+                  <ItemsControl Classes="tableItems" ItemsSource="{Binding PlayerStats}">
+                    <ItemsControl.ItemTemplate>
+                      <DataTemplate x:DataType="vm:RaidPlayerStatRowViewModel">
+                        <Border Padding="12" Background="#B3121823" BorderBrush="#253345" BorderThickness="0,0,0,1">
+                          <Grid ColumnDefinitions="2*,1.5*,80,110,90" ColumnSpacing="12">
+                            <TextBlock FontWeight="SemiBold" Text="{Binding Boss}" TextTrimming="CharacterEllipsis" />
+                            <TextBlock Grid.Column="1" Classes="caption" Text="{Binding Raid}" TextTrimming="CharacterEllipsis" />
+                            <TextBlock Grid.Column="2" Foreground="#E8B45C" Text="{Binding Rank, StringFormat=#{0}}" />
+                            <TextBlock Grid.Column="3" FontWeight="Bold" Text="{Binding Value}" />
+                            <TextBlock Grid.Column="4" Classes="caption" Text="{Binding Kills, StringFormat={}{0} убийств}" />
+                          </Grid>
+                        </Border>
+                      </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                  </ItemsControl>
+                  <TextBlock Margin="0,8,0,0" Foreground="#E8B45C" FontSize="16" FontWeight="Bold" Text="ПОСЛЕДНИЕ БОИ" />
+                  <Border Classes="tableHeader" Margin="0,0,0,-16">
+                    <Grid ColumnDefinitions="48,2*,120,90,1.2*" ColumnSpacing="12">
+                      <TextBlock Grid.Column="1" Classes="caption" Text="БОСС / ВРЕМЯ" />
+                      <TextBlock Grid.Column="2" Classes="caption" Text="СЛОЖНОСТЬ" />
+                      <TextBlock Grid.Column="3" Classes="caption" Text="БОЙ" />
+                      <TextBlock Grid.Column="4" Classes="caption" Text="ГРУППА" />
+                    </Grid>
+                  </Border>
+                  <ItemsControl Classes="tableItems" ItemsSource="{Binding PlayerLogs}">
+                    <ItemsControl.ItemTemplate>
+                      <DataTemplate x:DataType="vm:RaidLogRowViewModel">
+                        <Button
+                            Classes="row"
+                            Command="{Binding $parent[ItemsControl].DataContext.OpenLogCommand}"
+                            CommandParameter="{Binding}">
+                          <Grid ColumnDefinitions="48,2*,120,90,1.2*" ColumnSpacing="12">
+                            <Image Width="44" Height="30" Source="{Binding Icon}" Stretch="UniformToFill" />
+                            <StackPanel Grid.Column="1">
+                              <TextBlock FontWeight="SemiBold" Text="{Binding Boss}" />
+                              <TextBlock Classes="caption" Text="{Binding Date}" />
+                            </StackPanel>
+                            <TextBlock Grid.Column="2" Foreground="#E8B45C" Text="{Binding Difficulty}" />
+                            <TextBlock Grid.Column="3" Text="{Binding Duration}" />
+                            <TextBlock Grid.Column="4" Classes="caption" Text="{Binding Guild}" TextTrimming="CharacterEllipsis" />
+                          </Grid>
+                        </Button>
+                      </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                  </ItemsControl>
+                  <Button
+                      HorizontalAlignment="Center"
+                      Classes="small"
+                      Command="{Binding LoadMorePlayerLogsCommand}"
+                      Content="Загрузить ещё" />
+                </StackPanel>
+              </ScrollViewer>
+
+              <Border
+                  Margin="20"
+                  Padding="16"
+                  VerticalAlignment="Top"
+                  Background="#D94A1D24"
+                  BorderBrush="#C86E3D4A"
+                  BorderThickness="1"
+                  CornerRadius="10"
+                  IsVisible="{Binding HasError}">
+                <TextBlock Foreground="#FFD5D9" Text="{Binding ErrorText}" TextWrapping="Wrap" />
+              </Border>
+
+              <Border Background="#9A090D14" IsVisible="{Binding IsBusy}">
+                <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="12">
+                  <ProgressBar Width="260" IsIndeterminate="True" />
+                  <TextBlock Foreground="#D7DEE9" Text="Загрузка логов…" />
+                </StackPanel>
+              </Border>
+            </Grid>
+          </Grid>
+        </Border>
+
+        <StackPanel
+            Grid.Column="1"
+            HorizontalAlignment="Center"
+            VerticalAlignment="Bottom"
+            Margin="0,0,0,14"
+            Orientation="Horizontal"
+            Spacing="10"
+            IsVisible="{Binding ShowPagedFilters}">
+          <Button Classes="small" Command="{Binding PreviousPageCommand}" Content="←" />
+          <Border Padding="14,7" Background="#D91A2230" CornerRadius="8">
+            <TextBlock Text="{Binding PageText}" />
+          </Border>
+          <Button Classes="small" Command="{Binding NextPageCommand}" Content="→" />
+        </StackPanel>
+      </Grid>
+    </Grid>
+  </Grid>
+</Window>

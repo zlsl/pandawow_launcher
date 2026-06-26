@@ -1,0 +1,270 @@
+<Window
+    x:Class="PandaWOW.Launcher.Views.GuildWindow"
+    x:DataType="vm:GuildWindowViewModel"
+    xmlns="https://github.com/avaloniaui"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:bridge="using:PandaWOW.Launcher.Bridge"
+    xmlns:vm="using:PandaWOW.Launcher.ViewModels"
+    Title="{Binding GuildName}"
+    Width="1220"
+    Height="820"
+    MinWidth="980"
+    MinHeight="650"
+    Background="#0B0F17"
+    WindowStartupLocation="CenterOwner">
+  <Grid RowDefinitions="Auto,*">
+    <Border Classes="guildHeader">
+      <Grid Margin="26,18" ColumnDefinitions="*,Auto">
+        <StackPanel Spacing="5">
+          <TextBlock Classes="guildTitle" Text="{Binding GuildName}" />
+          <TextBlock Classes="guildMeta" Text="{Binding MemberCountText}" IsVisible="{Binding HasContent}" />
+          <TextBlock Classes="guildMeta" Text="{Binding BankMoneyText}" IsVisible="{Binding HasBankMoney}" />
+          <TextBlock Classes="guildMeta" Text="{Binding BankCapturedText}" IsVisible="{Binding HasBankMoney}" />
+          <TextBlock Classes="guildMotd" Text="{Binding Guild.Motd}" IsVisible="{Binding HasMotd}" TextWrapping="Wrap" />
+        </StackPanel>
+        <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="8">
+          <TextBlock Classes="guildMeta" Text="{Binding CapturedText}" IsVisible="{Binding HasContent}" />
+          <ProgressBar Width="220" Height="4" IsIndeterminate="True" IsVisible="{Binding IsLoading}" />
+          <TextBlock Classes="guildMeta" Text="{Binding StatusText}" IsVisible="{Binding IsLoading}" />
+        </StackPanel>
+      </Grid>
+    </Border>
+
+    <Grid Grid.Row="1">
+    <TabControl Margin="18" Classes="characterTabs" IsVisible="{Binding HasContent}">
+      <TabItem Header="Состав">
+      <Grid Margin="0,14,0,0" ColumnDefinitions="220,*" ColumnSpacing="14">
+      <Border Classes="guildPanel">
+        <StackPanel Spacing="14">
+          <TextBlock Classes="charactersSectionLabel" Text="РАНГИ" />
+          <ItemsControl ItemsSource="{Binding Ranks}">
+            <ItemsControl.ItemTemplate>
+              <DataTemplate x:DataType="bridge:BridgeGuildRankRecord">
+                <Grid Margin="0,4" ColumnDefinitions="28,*">
+                  <TextBlock Classes="guildRankNumber" Text="{Binding Index}" />
+                  <TextBlock Grid.Column="1" Classes="guildMemberName" Text="{Binding DisplayName}" />
+                </Grid>
+              </DataTemplate>
+            </ItemsControl.ItemTemplate>
+          </ItemsControl>
+          <TextBlock Classes="charactersSectionLabel" Text="О ГИЛЬДИИ" Margin="0,12,0,0" IsVisible="{Binding HasInfo}" />
+          <TextBlock Classes="guildMeta" Text="{Binding Guild.Info}" TextWrapping="Wrap" IsVisible="{Binding HasInfo}" />
+        </StackPanel>
+      </Border>
+
+      <Border Grid.Column="1" Classes="guildPanel">
+        <Grid RowDefinitions="Auto,*">
+          <Grid Margin="10,4,10,10" ColumnDefinitions="220,110,120,120,*,*" ColumnSpacing="10">
+            <TextBlock Classes="guildColumn" Text="ПЕРСОНАЖ" />
+            <TextBlock Grid.Column="1" Classes="guildColumn" Text="РАНГ" />
+            <TextBlock Grid.Column="2" Classes="guildColumn" Text="ДОСТИЖЕНИЯ" />
+            <TextBlock Grid.Column="3" Classes="guildColumn" Text="АКТИВНОСТЬ" />
+            <TextBlock Grid.Column="4" Classes="guildColumn" Text="ЗАМЕТКА" />
+            <TextBlock Grid.Column="5" Classes="guildColumn" Text="ОФИЦЕРСКАЯ" />
+          </Grid>
+          <ScrollViewer Grid.Row="1">
+            <ItemsControl ItemsSource="{Binding Members}">
+              <ItemsControl.ItemTemplate>
+                <DataTemplate x:DataType="vm:GuildMemberViewModel">
+                  <Border Classes="guildMemberRow" Background="{Binding RowBackground}">
+                    <Grid ColumnDefinitions="220,110,120,120,*,*" ColumnSpacing="10">
+                      <StackPanel Spacing="3">
+                        <StackPanel Orientation="Horizontal" Spacing="7">
+                          <Ellipse Width="7" Height="7" Fill="#55DF8A" IsVisible="{Binding Online}" />
+                          <TextBlock Classes="guildMemberName" Text="{Binding Name}" />
+                          <Border Classes="ownCharacterBadge" IsVisible="{Binding IsOwnCharacter}">
+                            <TextBlock Text="МОЙ" />
+                          </Border>
+                        </StackPanel>
+                        <TextBlock Classes="guildMeta" Text="{Binding CharacterText}" />
+                        <TextBlock Classes="guildMeta" Text="{Binding ZoneText}" />
+                        <ItemsControl ItemsSource="{Binding Professions}" IsVisible="{Binding HasProfessions}">
+                          <ItemsControl.ItemsPanel>
+                            <ItemsPanelTemplate>
+                              <WrapPanel Orientation="Horizontal" />
+                            </ItemsPanelTemplate>
+                          </ItemsControl.ItemsPanel>
+                          <ItemsControl.ItemTemplate>
+                            <DataTemplate x:DataType="vm:GuildProfessionViewModel">
+                              <Button Classes="guildProfession" Command="{Binding OpenCommand}">
+                                <StackPanel Orientation="Horizontal" Spacing="5">
+                                  <Image Width="18" Height="18" Source="{Binding Icon}" />
+                                  <TextBlock Text="{Binding Name}" />
+                                  <TextBlock Classes="guildMeta" Text="{Binding SkillText}" />
+                                </StackPanel>
+                              </Button>
+                            </DataTemplate>
+                          </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                      </StackPanel>
+                      <TextBlock Grid.Column="1" Classes="guildCell" Text="{Binding Rank}" TextWrapping="Wrap" />
+                      <TextBlock Grid.Column="2" Classes="guildCell" Text="{Binding AchievementText}" />
+                      <TextBlock Grid.Column="3" Classes="guildCell" Text="{Binding LastOnlineText}" />
+                      <TextBlock Grid.Column="4" Classes="guildCell" Text="{Binding NoteText}" TextWrapping="Wrap" />
+                      <TextBlock Grid.Column="5" Classes="guildCell" Text="{Binding OfficerNoteText}" TextWrapping="Wrap" />
+                    </Grid>
+                  </Border>
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+          </ScrollViewer>
+        </Grid>
+      </Border>
+      </Grid>
+      </TabItem>
+      <TabItem Header="Банк">
+        <Grid Margin="0,14,0,0" RowDefinitions="Auto,*">
+          <Border Grid.Row="0" Margin="18,0,18,12" Classes="guildPanel">
+            <StackPanel Margin="14,10" Spacing="4">
+              <TextBlock Classes="charactersSectionLabel" Text="ЗОЛОТО В БАНКЕ" />
+              <TextBlock Classes="guildMemberName" Text="{Binding BankMoneyText}" />
+              <TextBlock Classes="guildMeta" Text="{Binding BankCapturedText}" />
+            </StackPanel>
+          </Border>
+        <TabControl Grid.Row="1" ItemsSource="{Binding BankTabs}">
+          <TabControl.ItemTemplate>
+            <DataTemplate x:DataType="vm:GuildBankTabViewModel">
+              <TextBlock Text="{Binding Header}" />
+            </DataTemplate>
+          </TabControl.ItemTemplate>
+          <TabControl.ContentTemplate>
+            <DataTemplate x:DataType="vm:GuildBankTabViewModel">
+              <ScrollViewer HorizontalScrollBarVisibility="Disabled">
+                <ItemsControl
+                    Margin="18"
+                    HorizontalAlignment="Stretch"
+                    ItemsSource="{Binding Items}">
+                  <ItemsControl.ItemsPanel>
+                    <ItemsPanelTemplate>
+                      <WrapPanel
+                          HorizontalAlignment="Stretch"
+                          Orientation="Horizontal" />
+                    </ItemsPanelTemplate>
+                  </ItemsControl.ItemsPanel>
+                  <ItemsControl.ItemTemplate>
+                    <DataTemplate x:DataType="vm:GuildBankItemViewModel">
+                      <Border
+                          Classes="guildBankItem"
+                          ToolTip.Tip="{Binding TooltipText}">
+                        <Grid>
+                          <Image Source="{Binding Icon}" Stretch="UniformToFill" />
+                          <Border Classes="guildBankQuantity">
+                            <TextBlock Text="{Binding QuantityText}" />
+                          </Border>
+                        </Grid>
+                      </Border>
+                    </DataTemplate>
+                  </ItemsControl.ItemTemplate>
+                </ItemsControl>
+              </ScrollViewer>
+            </DataTemplate>
+          </TabControl.ContentTemplate>
+        </TabControl>
+        </Grid>
+      </TabItem>
+      <TabItem Header="События">
+        <ScrollViewer Margin="0,14,0,0">
+          <StackPanel Margin="18" Spacing="8">
+            <TextBlock
+                Classes="guildMeta"
+                Text="{Binding GuildEventsEmptyText}"
+                IsVisible="{Binding !HasGuildEvents}" />
+            <ItemsControl ItemsSource="{Binding GuildEvents}" IsVisible="{Binding HasGuildEvents}">
+              <ItemsControl.ItemTemplate>
+                <DataTemplate x:DataType="bridge:BridgeGuildEventRecord">
+                  <Border Classes="dataRow" Margin="0,0,0,6">
+                    <Grid ColumnDefinitions="*,Auto">
+                      <TextBlock Classes="dataName" Text="{Binding DisplayText}" TextWrapping="Wrap" />
+                      <TextBlock Grid.Column="1" Classes="guildMeta" Text="{Binding OccurredAtText}" />
+                    </Grid>
+                  </Border>
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+          </StackPanel>
+        </ScrollViewer>
+      </TabItem>
+      <TabItem Header="Журнал банка">
+        <ScrollViewer Margin="0,14,0,0">
+          <StackPanel Margin="18" Spacing="8">
+            <TextBlock
+                Classes="guildMeta"
+                Text="{Binding BankEventsEmptyText}"
+                IsVisible="{Binding !HasBankEvents}" />
+            <ItemsControl ItemsSource="{Binding BankEvents}" IsVisible="{Binding HasBankEvents}">
+              <ItemsControl.ItemTemplate>
+                <DataTemplate x:DataType="vm:GuildBankEventViewModel">
+                  <Border Classes="dataRow" Margin="0,0,0,6">
+                    <Grid ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="10">
+                      <Border
+                          Grid.Column="0"
+                          Classes="itemIcon bank"
+                          Width="36"
+                          Height="36"
+                          Margin="0,0,4,0"
+                          IsVisible="{Binding IsItemEvent}">
+                        <Image
+                            Source="{Binding Icon}"
+                            Stretch="UniformToFill"
+                            IsVisible="{Binding HasIcon}" />
+                      </Border>
+                      <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                        <TextBlock
+                            FontSize="14"
+                            FontWeight="Bold"
+                            Foreground="#55DF8A"
+                            Text="↑"
+                            VerticalAlignment="Center"
+                            IsVisible="{Binding ShowDepositArrow}" />
+                        <TextBlock
+                            FontSize="14"
+                            FontWeight="Bold"
+                            Foreground="#F28B82"
+                            Text="↓"
+                            VerticalAlignment="Center"
+                            IsVisible="{Binding ShowWithdrawArrow}" />
+                        <TextBlock Classes="dataName" Text="{Binding DescriptionText}" TextWrapping="Wrap" />
+                      </StackPanel>
+                      <TextBlock
+                          Grid.Column="2"
+                          Classes="guildMeta"
+                          MinWidth="44"
+                          Margin="0,0,12,0"
+                          HorizontalAlignment="Right"
+                          VerticalAlignment="Center"
+                          Text="{Binding QuantityText}"
+                          IsVisible="{Binding HasQuantity}" />
+                      <TextBlock
+                          Grid.Column="3"
+                          Classes="guildMeta"
+                          MinWidth="112"
+                          HorizontalAlignment="Right"
+                          VerticalAlignment="Center"
+                          Text="{Binding OccurredAtText}" />
+                    </Grid>
+                  </Border>
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+          </StackPanel>
+        </ScrollViewer>
+      </TabItem>
+    </TabControl>
+      <StackPanel
+          HorizontalAlignment="Center"
+          VerticalAlignment="Center"
+          Spacing="14"
+          IsVisible="{Binding IsLoading}">
+        <ProgressBar Width="300" Height="5" IsIndeterminate="True" />
+        <TextBlock HorizontalAlignment="Center" Classes="guildMemberName" Text="{Binding StatusText}" />
+      </StackPanel>
+      <TextBlock
+          HorizontalAlignment="Center"
+          VerticalAlignment="Center"
+          Classes="guildMotd"
+          Text="{Binding StatusText}"
+          IsVisible="{Binding HasError}"
+          TextWrapping="Wrap" />
+    </Grid>
+  </Grid>
+</Window>

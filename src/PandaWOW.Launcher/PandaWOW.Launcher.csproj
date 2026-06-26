@@ -1,0 +1,103 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework Condition="'$(RuntimeIdentifier)' != ''
+                                and $([System.String]::Copy('$(RuntimeIdentifier)').StartsWith('win-'))">net10.0-windows</TargetFramework>
+    <TargetFramework Condition="'$(RuntimeIdentifier)' != ''
+                                and $([System.String]::Copy('$(RuntimeIdentifier)').StartsWith('linux-'))">net10.0</TargetFramework>
+    <TargetFramework Condition="'$(TargetFramework)' == ''
+                                and $([MSBuild]::IsOSPlatform('Windows'))">net10.0-windows</TargetFramework>
+    <TargetFramework Condition="'$(TargetFramework)' == ''">net10.0</TargetFramework>
+    <RootNamespace>PandaWOW.Launcher</RootNamespace>
+    <AssemblyName>PandaWOW.Launcher</AssemblyName>
+    <ApplicationIcon>Assets/app.ico</ApplicationIcon>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <AvaloniaUseCompiledBindingsByDefault>true</AvaloniaUseCompiledBindingsByDefault>
+    <BuiltInComInteropSupport>true</BuiltInComInteropSupport>
+  </PropertyGroup>
+
+  <PropertyGroup Condition="$([System.String]::Copy('$(TargetFramework)').Contains('-windows'))">
+    <OutputType>WinExe</OutputType>
+    <UseWindowsForms>true</UseWindowsForms>
+  </PropertyGroup>
+
+  <PropertyGroup Condition="'$(RuntimeIdentifier)' != ''
+                            and $([System.String]::Copy('$(RuntimeIdentifier)').StartsWith('win-'))">
+    <OutputType>WinExe</OutputType>
+  </PropertyGroup>
+
+  <PropertyGroup Condition="'$(Configuration)' == 'Release'
+                            and $([System.String]::Copy('$(RuntimeIdentifier)').StartsWith('win-'))
+                            and '$(PublishAot)' != 'true'">
+    <PublishSingleFile>true</PublishSingleFile>
+    <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
+    <EnableCompressionInSingleFile>true</EnableCompressionInSingleFile>
+    <DebugType>None</DebugType>
+    <DebugSymbols>false</DebugSymbols>
+  </PropertyGroup>
+
+  <PropertyGroup Condition="'$(Configuration)' == 'Release'
+                            and $([System.String]::Copy('$(RuntimeIdentifier)').StartsWith('linux-'))
+                            and '$(PublishAot)' == 'true'">
+    <PublishAot>true</PublishAot>
+    <PublishTrimmed>true</PublishTrimmed>
+    <TrimMode>link</TrimMode>
+    <IlcOptimizationPreference>Speed</IlcOptimizationPreference>
+    <StripSymbols>true</StripSymbols>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Avalonia" Version="12.0.4" />
+    <PackageReference Include="Avalonia.Desktop" Version="12.0.4" />
+    <PackageReference Include="Avalonia.Fonts.Inter" Version="12.0.4" />
+    <PackageReference Include="Avalonia.Themes.Fluent" Version="12.0.4" />
+    <PackageReference Include="Microsoft.Data.Sqlite" Version="10.0.6" />
+    <PackageReference Include="SQLitePCLRaw.bundle_e_sqlite3" Version="3.0.3" />
+    <PackageReference Include="Avalonia.Controls.WebView"
+                      Version="12.0.1"
+                      Condition="!$([System.String]::Copy('$(TargetFramework)').Contains('-windows'))" />
+    <PackageReference Include="Microsoft.Web.WebView2"
+                      Version="1.0.4022.49"
+                      Condition="$([System.String]::Copy('$(TargetFramework)').Contains('-windows'))" />
+  </ItemGroup>
+
+  <ItemGroup Condition="$([System.String]::Copy('$(TargetFramework)').Contains('-windows'))">
+    <Using Remove="System.Drawing" />
+    <Using Remove="System.Windows.Forms" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <AvaloniaResource Include="Assets/**" />
+    <EmbeddedResource Include="../../pandawow_bridge/pandawow_bridge.lua"
+                      LogicalName="PandaWOW.Bridge.pandawow_bridge.lua" />
+    <EmbeddedResource Include="../../pandawow_bridge/pandawow_bridge_notes.lua"
+                      LogicalName="PandaWOW.Bridge.pandawow_bridge_notes.lua" />
+    <EmbeddedResource Include="../../pandawow_bridge/pandawow_bridge_notes_ui.lua"
+                      LogicalName="PandaWOW.Bridge.pandawow_bridge_notes_ui.lua" />
+    <EmbeddedResource Include="../../pandawow_bridge/pandawow_bridge.toc"
+                      LogicalName="PandaWOW.Bridge.pandawow_bridge.toc" />
+  </ItemGroup>
+
+  <Target Name="RemoveCrossPublishedWindowsSymbols"
+          AfterTargets="Publish"
+          Condition="'$(Configuration)' == 'Release'
+                     and $([System.String]::Copy('$(RuntimeIdentifier)').StartsWith('win-'))
+                     and '$(PublishAot)' != 'true'">
+    <ItemGroup>
+      <CrossPublishedWindowsSymbols Include="$(PublishDir)*.pdb" />
+      <CrossPublishedWindowsSymbols Include="$(PublishDir)*.dxvk-cache" />
+    </ItemGroup>
+    <Delete Files="@(CrossPublishedWindowsSymbols)" />
+  </Target>
+
+  <Target Name="RemoveUnusedWebView2WpfReference"
+          BeforeTargets="ResolveAssemblyReferences"
+          Condition="$([System.String]::Copy('$(TargetFramework)').Contains('-windows'))">
+    <ItemGroup>
+      <Reference Remove="@(Reference)"
+                 Condition="'%(Reference.Filename)' == 'Microsoft.Web.WebView2.Wpf'" />
+    </ItemGroup>
+  </Target>
+
+</Project>

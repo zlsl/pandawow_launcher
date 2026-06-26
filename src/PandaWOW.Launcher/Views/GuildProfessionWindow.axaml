@@ -1,0 +1,30 @@
+<Window
+    x:Class="PandaWOW.Launcher.Views.GuildProfessionWindow"
+    x:DataType="vm:GuildProfessionWindowViewModel"
+    xmlns="https://github.com/avaloniaui"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:vm="using:PandaWOW.Launcher.ViewModels"
+    Title="{Binding Title}"
+    Width="480"
+    Height="300"
+    MinWidth="420"
+    MinHeight="260"
+    Background="#0B0F17"
+    WindowStartupLocation="CenterOwner">
+  <Border Margin="18" Classes="guildPanel">
+    <StackPanel Spacing="16">
+      <StackPanel Orientation="Horizontal" Spacing="14">
+        <Border Width="52" Height="52" CornerRadius="8" Background="#18212E" ClipToBounds="True">
+          <Image Source="{Binding Profession.Icon}" Stretch="UniformToFill" />
+        </Border>
+        <StackPanel VerticalAlignment="Center" Spacing="4">
+          <TextBlock Classes="guildTitle" Text="{Binding Title}" />
+          <TextBlock Classes="guildMeta" Text="{Binding SkillText}" />
+        </StackPanel>
+      </StackPanel>
+      <Border Height="1" Background="#24FFFFFF" />
+      <TextBlock Classes="guildMemberName" Text="{Binding AbilityText}" />
+      <TextBlock Classes="guildMeta" Text="{Binding Explanation}" TextWrapping="Wrap" />
+    </StackPanel>
+  </Border>
+</Window>

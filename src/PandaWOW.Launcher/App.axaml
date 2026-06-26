@@ -1,0 +1,19 @@
+<Application
+    x:Class="PandaWOW.Launcher.App"
+    xmlns="https://github.com/avaloniaui"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    RequestedThemeVariant="Dark">
+  <Application.Resources>
+    <SolidColorBrush x:Key="TextControlForeground" Color="#EEF1F5" />
+    <SolidColorBrush x:Key="TextControlForegroundPointerOver" Color="#EEF1F5" />
+    <SolidColorBrush x:Key="TextControlForegroundFocused" Color="#EEF1F5" />
+    <SolidColorBrush x:Key="TextControlForegroundDisabled" Color="#8893A3" />
+    <SolidColorBrush x:Key="TextControlBackgroundFocused" Color="#C9181F2B" />
+    <SolidColorBrush x:Key="TextControlBackgroundPointerOver" Color="#D9181F2B" />
+    <SolidColorBrush x:Key="TextControlBorderBrushFocused" Color="#B3F2A93B" />
+  </Application.Resources>
+  <Application.Styles>
+    <FluentTheme />
+    <StyleInclude Source="avares://PandaWOW.Launcher/Styles/LauncherTheme.axaml" />
+  </Application.Styles>
+</Application>

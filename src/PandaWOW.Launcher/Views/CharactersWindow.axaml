@@ -1,0 +1,871 @@
+<Window
+    x:Class="PandaWOW.Launcher.Views.CharactersWindow"
+    x:DataType="vm:CharactersWindowViewModel"
+    xmlns="https://github.com/avaloniaui"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:bridge="using:PandaWOW.Launcher.Bridge"
+    xmlns:controls="using:PandaWOW.Launcher.Views"
+    xmlns:vm="using:PandaWOW.Launcher.ViewModels"
+    Title="Персонажи · PandaWOW"
+    Icon="avares://PandaWOW.Launcher/Assets/app.ico"
+    Width="1280"
+    Height="860"
+    MinWidth="1080"
+    MinHeight="720"
+    Background="#0B0F17"
+    WindowStartupLocation="CenterOwner">
+
+  <Window.DataTemplates>
+    <DataTemplate DataType="vm:EquipmentSlotViewModel">
+      <Border
+          Classes="paperDollSlot"
+          IsHitTestVisible="{Binding HasItem}"
+          ToolTip.Placement="{Binding TooltipPlacement}"
+          ToolTip.ShowDelay="180">
+        <Grid>
+          <TextBlock
+              HorizontalAlignment="Center"
+              VerticalAlignment="Center"
+              Classes="paperDollSlotHint"
+              Text="{Binding SlotName}" />
+          <Image
+              Source="{Binding Item.Icon}"
+              Stretch="UniformToFill"
+              IsVisible="{Binding Item.HasIcon}" />
+          <Border
+              Classes="paperDollItemLevel"
+              IsVisible="{Binding HasItem}">
+            <TextBlock Text="{Binding Item.EffectiveItemLevel}" />
+          </Border>
+        </Grid>
+        <ToolTip.Tip>
+          <Border Classes="itemTooltip" IsVisible="{Binding HasItem}">
+            <StackPanel Spacing="7">
+              <TextBlock
+                  Foreground="{Binding Item.QualityColor}"
+                  Classes="itemTooltipName"
+                  Text="{Binding Item.DisplayName}"
+                  TextWrapping="Wrap" />
+              <Grid ColumnDefinitions="*,Auto">
+                <TextBlock Classes="itemTooltipMeta" Text="{Binding SlotName}" />
+                <TextBlock
+                    Grid.Column="1"
+                    Classes="itemTooltipLevel"
+                    Text="{Binding Item.Record.ItemLevelText}" />
+              </Grid>
+              <Border Height="1" Background="#25FFFFFF" />
+              <TextBlock
+                  Classes="itemTooltipEnhancements"
+                  Text="{Binding Item.Enhancements}"
+                  TextWrapping="Wrap" />
+              <TextBlock
+                  Classes="itemTooltipReforge"
+                  Text="{Binding Item.ReforgeSummary}"
+                  IsVisible="{Binding Item.HasReforgeSummary}"
+                  TextWrapping="Wrap" />
+              <TextBlock
+                  Classes="itemTooltipBody"
+                  Text="{Binding Item.TooltipDetails}"
+                  IsVisible="{Binding Item.HasTooltipDetails}"
+                  TextWrapping="Wrap" />
+            </StackPanel>
+          </Border>
+        </ToolTip.Tip>
+      </Border>
+    </DataTemplate>
+    <DataTemplate DataType="vm:NotesEditorViewModel">
+      <controls:NotesEditorView />
+    </DataTemplate>
+    <DataTemplate DataType="bridge:BridgePvpEventRecord">
+      <Border Classes="dataRow" Margin="0,0,0,7">
+        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="18">
+          <StackPanel Spacing="4">
+            <TextBlock Classes="dataName" Text="{Binding DisplayName}" />
+            <TextBlock Classes="dataMeta" Text="{Binding CharacterText}" />
+            <TextBlock Classes="dataMeta" Text="{Binding LocationText}" TextWrapping="Wrap" />
+          </StackPanel>
+          <TextBlock
+              Grid.Column="1"
+              Classes="dataMeta"
+              VerticalAlignment="Top"
+              Text="{Binding OccurredText}" />
+        </Grid>
+      </Border>
+    </DataTemplate>
+  </Window.DataTemplates>
+
+  <Grid>
+    <Border>
+      <Border.Background>
+        <LinearGradientBrush StartPoint="0%,0%" EndPoint="100%,100%">
+          <GradientStop Offset="0" Color="#111824" />
+          <GradientStop Offset="0.55" Color="#0B1018" />
+          <GradientStop Offset="1" Color="#17120D" />
+        </LinearGradientBrush>
+      </Border.Background>
+    </Border>
+
+    <Grid RowDefinitions="64,*">
+      <Border Classes="charactersTopBar">
+        <Grid Margin="28,0" ColumnDefinitions="*,Auto">
+          <StackPanel VerticalAlignment="Center" Spacing="3">
+            <TextBlock Classes="charactersTitle" Text="ПЕРСОНАЖИ" />
+            <TextBlock Classes="charactersCaption" Text="Локальная коллекция данных PandaWoW Bridge" />
+          </StackPanel>
+          <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
+            <TextBlock HorizontalAlignment="Right" Classes="charactersSync" Text="{Binding CapturedText}" />
+            <TextBlock HorizontalAlignment="Right" Classes="charactersSync" Text="{Binding BankCapturedText}" />
+          </StackPanel>
+        </Grid>
+      </Border>
+
+      <Grid Grid.Row="1" Margin="18" ColumnDefinitions="276,*" ColumnSpacing="16">
+        <Border Classes="charactersSidebar">
+          <Grid RowDefinitions="Auto,Auto,Auto,Auto,*,Auto">
+            <TextBlock Classes="charactersSectionLabel" Text="АККАУНТ" />
+            <ComboBox
+                Grid.Row="1"
+                Margin="0,8,0,18"
+                ItemsSource="{Binding Accounts}"
+                SelectedItem="{Binding SelectedAccount, Mode=TwoWay}">
+              <ComboBox.ItemTemplate>
+                <DataTemplate x:DataType="bridge:BridgeAccountSummary">
+                  <TextBlock Text="{Binding DisplayName}" />
+                </DataTemplate>
+              </ComboBox.ItemTemplate>
+            </ComboBox>
+
+            <TextBlock Grid.Row="2" Classes="charactersSectionLabel" Text="ПОИСК" />
+            <Grid
+                Grid.Row="3"
+                Height="38"
+                Margin="0,8,0,14"
+                ColumnDefinitions="*,Auto">
+              <TextBox
+                  Height="38"
+                  MinHeight="38"
+                  MaxHeight="38"
+                  AcceptsReturn="False"
+                  VerticalContentAlignment="Center"
+                  Text="{Binding SearchText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                  PlaceholderText="Предмет или персонаж">
+                <TextBox.KeyBindings>
+                  <KeyBinding Gesture="Enter" Command="{Binding SearchCommand}" />
+                </TextBox.KeyBindings>
+              </TextBox>
+              <Button
+                  Grid.Column="1"
+                  Margin="7,0,0,0"
+                  Classes="searchButton"
+                  Command="{Binding SearchCommand}"
+                  Content="Найти" />
+            </Grid>
+
+            <Border
+                Grid.Row="3"
+                Grid.RowSpan="2"
+                Margin="0,50,0,0"
+                HorizontalAlignment="Stretch"
+                VerticalAlignment="Top"
+                ZIndex="30"
+                Classes="searchSuggestions"
+                IsVisible="{Binding HasSearchSuggestions}">
+              <ScrollViewer MaxHeight="430">
+                <ItemsControl ItemsSource="{Binding SearchSuggestions}">
+                  <ItemsControl.ItemTemplate>
+                    <DataTemplate x:DataType="vm:SearchSuggestionViewModel">
+                      <Button Classes="searchSuggestion" Command="{Binding SelectCommand}">
+                        <Grid ColumnDefinitions="38,*" ColumnSpacing="10">
+                          <Border Classes="searchSuggestionIcon">
+                            <Grid>
+                              <TextBlock
+                                  HorizontalAlignment="Center"
+                                  VerticalAlignment="Center"
+                                  Classes="guildMeta"
+                                  Text="{Binding Initial}" />
+                              <Image
+                                  Source="{Binding Icon}"
+                                  Stretch="UniformToFill"
+                                  IsVisible="{Binding HasIcon}" />
+                            </Grid>
+                          </Border>
+                          <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
+                            <TextBlock
+                                Classes="searchSuggestionTitle"
+                                Text="{Binding Text}"
+                                TextTrimming="CharacterEllipsis" />
+                            <TextBlock
+                                Classes="searchSuggestionDetail"
+                                Text="{Binding Detail}"
+                                TextTrimming="CharacterEllipsis" />
+                          </StackPanel>
+                        </Grid>
+                      </Button>
+                    </DataTemplate>
+                  </ItemsControl.ItemTemplate>
+                </ItemsControl>
+              </ScrollViewer>
+            </Border>
+
+            <ListBox
+                Grid.Row="4"
+                Classes="characterList"
+                ItemsSource="{Binding Characters}"
+                SelectedItem="{Binding SelectedCharacter, Mode=TwoWay}">
+              <ListBox.ItemTemplate>
+                <DataTemplate x:DataType="vm:CharacterListItemViewModel">
+                  <Grid Margin="4" ColumnDefinitions="44,*" ColumnSpacing="12">
+                    <Border Classes="characterAvatar" ClipToBounds="True">
+                      <Grid>
+                        <TextBlock
+                            HorizontalAlignment="Center"
+                            VerticalAlignment="Center"
+                            FontSize="17"
+                            FontWeight="Black"
+                            Text="{Binding Initial}" />
+                        <Image
+                            Source="{Binding Icon}"
+                            Stretch="UniformToFill"
+                            IsVisible="{Binding HasIcon}" />
+                      </Grid>
+                    </Border>
+                    <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="3">
+                      <TextBlock Classes="characterListName" Text="{Binding Name}" />
+                      <TextBlock Classes="characterListMeta" Text="{Binding LevelAndClass}" />
+                      <TextBlock Classes="characterListMeta" Text="{Binding PlayedTimeText}" />
+                      <TextBlock Classes="characterListRealm" Text="{Binding Realm}" />
+                    </StackPanel>
+                  </Grid>
+                </DataTemplate>
+              </ListBox.ItemTemplate>
+            </ListBox>
+
+            <Button
+                Grid.Row="5"
+                Margin="0,12,0,0"
+                Classes="searchButton"
+                Command="{Binding OpenGeneralNotesCommand}"
+                Content="Общие заметки" />
+          </Grid>
+        </Border>
+
+        <Border Grid.Column="1" Classes="characterMain" IsVisible="{Binding HasCharacter}">
+          <Grid RowDefinitions="106,*">
+            <Grid Margin="22,14" ColumnDefinitions="Auto,*,Auto" ColumnSpacing="16">
+              <Border
+                  Width="64"
+                  Height="64"
+                  Background="{Binding ClassColor}"
+                  CornerRadius="32"
+                  ClipToBounds="True">
+                <Grid>
+                  <TextBlock
+                      HorizontalAlignment="Center"
+                      VerticalAlignment="Center"
+                      Foreground="#10141C"
+                      FontSize="25"
+                      FontWeight="Black"
+                      Text="{Binding SelectedCharacter.Initial}" />
+                  <Image
+                      Source="{Binding SelectedCharacter.Icon}"
+                      Stretch="UniformToFill"
+                      IsVisible="{Binding SelectedCharacter.HasIcon}" />
+                </Grid>
+              </Border>
+              <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
+                <TextBlock Classes="characterHeroName" Text="{Binding Character.Name}" />
+                <TextBlock Classes="characterHeroMeta" Text="{Binding CharacterSubtitle}" />
+                <Button
+                    Classes="characterGuildLink"
+                    Command="{Binding OpenGuildCommand}"
+                    IsVisible="{Binding HasGuild}">
+                  <TextBlock Classes="characterGuild" Text="{Binding GuildText}" />
+                </Button>
+                <TextBlock
+                    Classes="characterGuild"
+                    Text="{Binding GuildText}"
+                    IsVisible="{Binding !HasGuild}" />
+              </StackPanel>
+              <Border Grid.Column="2" Classes="moneyCard" VerticalAlignment="Center">
+                <StackPanel Spacing="5">
+                  <TextBlock Classes="charactersSectionLabel" Text="СРЕДСТВА" />
+                  <StackPanel Orientation="Horizontal" Spacing="5">
+                    <TextBlock Classes="moneyValue" Text="{Binding GoldText}" />
+                    <Border Classes="moneyCoin goldCoin">
+                      <Border Classes="moneyCoinInner" />
+                    </Border>
+                    <TextBlock Classes="moneyValue" Text="{Binding SilverText}" />
+                    <Border Classes="moneyCoin silverCoin">
+                      <Border Classes="moneyCoinInner" />
+                    </Border>
+                    <TextBlock Classes="moneyValue" Text="{Binding CopperText}" />
+                    <Border Classes="moneyCoin copperCoin">
+                      <Border Classes="moneyCoinInner" />
+                    </Border>
+                  </StackPanel>
+                </StackPanel>
+              </Border>
+            </Grid>
+
+            <TabControl Grid.Row="1" Classes="characterTabs characterTabsMain">
+              <TabItem Header="Обзор">
+                <ScrollViewer>
+                  <Grid Margin="24" ColumnDefinitions="*,*" RowDefinitions="Auto,Auto" ColumnSpacing="14" RowSpacing="14">
+                    <Border Classes="summaryCard">
+                      <StackPanel Spacing="10">
+                        <TextBlock Classes="summaryTitle" Text="ПЕРСОНАЖ" />
+                        <TextBlock Classes="summaryValue" Text="{Binding Character.Name}" />
+                        <TextBlock Classes="summaryMeta" Text="{Binding CharacterSubtitle}" TextWrapping="Wrap" />
+                        <TextBlock Classes="summaryMeta" Text="{Binding GuidText}" TextWrapping="Wrap" />
+                        <Button
+                            Classes="summaryGuildLink"
+                            Command="{Binding OpenGuildCommand}"
+                            IsVisible="{Binding HasGuild}">
+                          <TextBlock Classes="summaryMeta" Text="{Binding GuildText}" TextWrapping="Wrap" />
+                        </Button>
+                      </StackPanel>
+                    </Border>
+                    <Border Grid.Column="1" Classes="summaryCard">
+                      <StackPanel Spacing="10">
+                        <TextBlock Classes="summaryTitle" Text="БОГАТСТВО" />
+                        <StackPanel Orientation="Horizontal" Spacing="6">
+                          <TextBlock Classes="summaryValue gold" Text="{Binding GoldText}" />
+                          <Border Classes="moneyCoin goldCoin">
+                            <Border Classes="moneyCoinInner" />
+                          </Border>
+                          <TextBlock Classes="summaryValue" Text="{Binding SilverText}" />
+                          <Border Classes="moneyCoin silverCoin">
+                            <Border Classes="moneyCoinInner" />
+                          </Border>
+                          <TextBlock Classes="summaryValue" Text="{Binding CopperText}" />
+                          <Border Classes="moneyCoin copperCoin">
+                            <Border Classes="moneyCoinInner" />
+                          </Border>
+                        </StackPanel>
+                        <TextBlock Classes="summaryMeta" Text="{Binding InventoryCountText}" />
+                        <TextBlock Classes="summaryMeta" Text="{Binding BankCountText}" />
+                      </StackPanel>
+                    </Border>
+                    <Border Grid.Row="1" Classes="summaryCard">
+                      <StackPanel Spacing="10">
+                        <TextBlock Classes="summaryTitle" Text="ПРОГРЕСС" />
+                        <TextBlock Classes="summaryValue" Text="{Binding QuestCountText}" />
+                        <TextBlock Classes="summaryMeta" Text="{Binding Character.SpecializationName, TargetNullValue=Специализация не выбрана}" />
+                        <TextBlock Classes="summaryMeta" Text="{Binding PlayedTimeText}" />
+                        <TextBlock Classes="summaryMeta" Text="{Binding LevelPlayedTimeText}" />
+                        <TextBlock Classes="summaryMeta" Text="{Binding EquipmentCountText}" />
+                        <TextBlock Classes="summaryMeta" Text="{Binding LocationSummaryText}" IsVisible="{Binding HasLocation}" />
+                        <TextBlock Classes="summaryMeta" Text="{Binding StatsSummaryText}" IsVisible="{Binding HasStats}" />
+                      </StackPanel>
+                    </Border>
+                    <Border Grid.Row="1" Grid.Column="1" Classes="summaryCard">
+                      <StackPanel Spacing="10">
+                        <TextBlock Classes="summaryTitle" Text="СИНХРОНИЗАЦИЯ" />
+                        <TextBlock Classes="summaryValue small" Text="{Binding CapturedText}" />
+                        <TextBlock Classes="summaryMeta" Text="{Binding BankCapturedText}" />
+                        <TextBlock Classes="summaryMeta" Text="Обновляется после выхода из игры или /reload" TextWrapping="Wrap" />
+                      </StackPanel>
+                    </Border>
+                  </Grid>
+                </ScrollViewer>
+              </TabItem>
+
+              <TabItem Header="Заметки">
+                <ContentControl Content="{Binding CharacterNotes}" Margin="18" />
+              </TabItem>
+
+              <TabItem Header="PvP">
+                <Grid Margin="18" RowDefinitions="Auto,*">
+                  <TextBlock
+                      Margin="4,0,4,12"
+                      Classes="charactersSectionLabel"
+                      Text="{Binding PvpSummaryText}" />
+                  <TabControl Grid.Row="1" Classes="characterTabs">
+                    <TabItem Header="Килллист">
+                      <ScrollViewer>
+                        <Grid Margin="2,14,2,2">
+                          <ItemsControl
+                              ItemsSource="{Binding Character.Kills}"
+                              IsVisible="{Binding HasKills}" />
+                          <TextBlock
+                              Margin="10"
+                              Classes="dataMeta"
+                              IsVisible="{Binding HasNoKills}"
+                              Text="Убийства других игроков ещё не записаны." />
+                        </Grid>
+                      </ScrollViewer>
+                    </TabItem>
+                    <TabItem Header="Атаковали">
+                      <ScrollViewer>
+                        <Grid Margin="2,14,2,2">
+                          <ItemsControl
+                              ItemsSource="{Binding Character.Attackers}"
+                              IsVisible="{Binding HasAttackers}" />
+                          <TextBlock
+                              Margin="10"
+                              Classes="dataMeta"
+                              IsVisible="{Binding HasNoAttackers}"
+                              Text="Атаки других игроков ещё не записаны." />
+                        </Grid>
+                      </ScrollViewer>
+                    </TabItem>
+                    <TabItem Header="Смерти">
+                      <ScrollViewer>
+                        <Grid Margin="2,14,2,2">
+                          <ItemsControl
+                              ItemsSource="{Binding Character.Deaths}"
+                              IsVisible="{Binding HasDeaths}" />
+                          <TextBlock
+                              Margin="10"
+                              Classes="dataMeta"
+                              IsVisible="{Binding HasNoDeaths}"
+                              Text="Убийцы персонажа ещё не записаны." />
+                        </Grid>
+                      </ScrollViewer>
+                    </TabItem>
+                  </TabControl>
+                </Grid>
+              </TabItem>
+
+              <TabItem Header="Экипировка">
+                <Grid Margin="26,14,26,18" RowDefinitions="Auto,*">
+                  <Button
+                      Grid.Row="0"
+                      Margin="0,0,0,12"
+                      HorizontalAlignment="Center"
+                      Classes="searchButton"
+                      Command="{Binding OpenReforgeCommand}"
+                      Content="Перековка" />
+                <ScrollViewer
+                    Grid.Row="1"
+                    HorizontalScrollBarVisibility="Disabled"
+                    VerticalScrollBarVisibility="Auto">
+                <Grid RowDefinitions="Auto,Auto">
+                  <Grid
+                      MaxWidth="650"
+                      HorizontalAlignment="Center"
+                      ColumnDefinitions="58,*,58"
+                      ColumnSpacing="24">
+                    <ItemsControl ItemsSource="{Binding LeftEquipmentSlots}">
+                      <ItemsControl.ItemsPanel>
+                        <ItemsPanelTemplate>
+                          <StackPanel Spacing="5" />
+                        </ItemsPanelTemplate>
+                      </ItemsControl.ItemsPanel>
+                    </ItemsControl>
+
+                    <Grid Grid.Column="1" Margin="16,18">
+                      <Border Classes="paperDollCenter">
+                        <StackPanel
+                            HorizontalAlignment="Center"
+                            VerticalAlignment="Center"
+                            Spacing="9">
+                          <TextBlock
+                              Classes="paperDollCharacterName"
+                              Text="{Binding Character.Name}" />
+                          <TextBlock
+                              Classes="paperDollCharacterMeta"
+                              Text="{Binding CharacterSubtitle}"
+                              TextAlignment="Center"
+                              TextWrapping="Wrap" />
+                          <TextBlock
+                              Classes="paperDollHint"
+                              Text="Наведите на предмет, чтобы увидеть подробности"
+                              TextAlignment="Center"
+                              TextWrapping="Wrap" />
+                        </StackPanel>
+                      </Border>
+                    </Grid>
+
+                    <ItemsControl
+                        Grid.Column="2"
+                        ItemsSource="{Binding RightEquipmentSlots}">
+                      <ItemsControl.ItemsPanel>
+                        <ItemsPanelTemplate>
+                          <StackPanel Spacing="5" />
+                        </ItemsPanelTemplate>
+                      </ItemsControl.ItemsPanel>
+                    </ItemsControl>
+                  </Grid>
+
+                  <ItemsControl
+                      Grid.Row="1"
+                      Margin="0,14,0,0"
+                      HorizontalAlignment="Center"
+                      ItemsSource="{Binding WeaponSlots}">
+                    <ItemsControl.ItemsPanel>
+                      <ItemsPanelTemplate>
+                        <StackPanel Orientation="Horizontal" Spacing="10" />
+                      </ItemsPanelTemplate>
+                      </ItemsControl.ItemsPanel>
+                  </ItemsControl>
+                </Grid>
+                </ScrollViewer>
+                </Grid>
+              </TabItem>
+
+              <TabItem Header="Инвентарь">
+                <ScrollViewer>
+                  <ItemsControl Margin="20" ItemsSource="{Binding Inventory}">
+                    <ItemsControl.ItemsPanel>
+                      <ItemsPanelTemplate>
+                        <WrapPanel Orientation="Horizontal" ItemWidth="64" ItemHeight="64" />
+                      </ItemsPanelTemplate>
+                    </ItemsControl.ItemsPanel>
+                    <ItemsControl.ItemTemplate>
+                      <DataTemplate x:DataType="vm:BridgeItemViewModel">
+                        <Border
+                            Classes="bagSlot"
+                            ToolTip.Placement="Pointer"
+                            ToolTip.ShowDelay="180">
+                          <Grid>
+                            <TextBlock Classes="bagSlotHint" Text="{Binding Record.ItemId}" />
+                            <Image Source="{Binding Icon}" Stretch="UniformToFill" IsVisible="{Binding HasIcon}" />
+                            <Border Classes="stackBadge" IsVisible="{Binding IsStack}">
+                              <TextBlock Text="{Binding QuantityText}" />
+                            </Border>
+                          </Grid>
+                          <ToolTip.Tip>
+                            <Border Classes="itemTooltip">
+                              <StackPanel Spacing="7">
+                                <TextBlock Foreground="{Binding QualityColor}" Classes="itemTooltipName" Text="{Binding DisplayName}" TextWrapping="Wrap" />
+                                <Grid ColumnDefinitions="*,Auto">
+                                  <TextBlock Classes="itemTooltipMeta" Text="{Binding Position}" />
+                                  <TextBlock Grid.Column="1" Classes="itemTooltipLevel" Text="{Binding Record.ItemLevelText}" />
+                                </Grid>
+                                <Border Height="1" Background="#25FFFFFF" />
+                                <TextBlock Classes="itemTooltipEnhancements" Text="{Binding Enhancements}" TextWrapping="Wrap" />
+                                <TextBlock Classes="itemTooltipBody" Text="{Binding TooltipDetails}" IsVisible="{Binding HasTooltipDetails}" TextWrapping="Wrap" />
+                              </StackPanel>
+                            </Border>
+                          </ToolTip.Tip>
+                        </Border>
+                      </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                  </ItemsControl>
+                </ScrollViewer>
+              </TabItem>
+
+              <TabItem Header="Банк">
+                <ScrollViewer>
+                  <ItemsControl Margin="20" ItemsSource="{Binding Bank}">
+                    <ItemsControl.ItemsPanel>
+                      <ItemsPanelTemplate>
+                        <WrapPanel Orientation="Horizontal" ItemWidth="64" ItemHeight="64" />
+                      </ItemsPanelTemplate>
+                    </ItemsControl.ItemsPanel>
+                    <ItemsControl.ItemTemplate>
+                      <DataTemplate x:DataType="vm:BridgeItemViewModel">
+                        <Border
+                            Classes="bagSlot bank"
+                            ToolTip.Placement="Pointer"
+                            ToolTip.ShowDelay="180">
+                          <Grid>
+                            <TextBlock Classes="bagSlotHint" Text="{Binding Record.ItemId}" />
+                            <Image Source="{Binding Icon}" Stretch="UniformToFill" IsVisible="{Binding HasIcon}" />
+                            <Border Classes="stackBadge" IsVisible="{Binding IsStack}">
+                              <TextBlock Text="{Binding QuantityText}" />
+                            </Border>
+                          </Grid>
+                          <ToolTip.Tip>
+                            <Border Classes="itemTooltip">
+                              <StackPanel Spacing="7">
+                                <TextBlock Foreground="{Binding QualityColor}" Classes="itemTooltipName" Text="{Binding DisplayName}" TextWrapping="Wrap" />
+                                <Grid ColumnDefinitions="*,Auto">
+                                  <TextBlock Classes="itemTooltipMeta" Text="{Binding Position}" />
+                                  <TextBlock Grid.Column="1" Classes="itemTooltipLevel" Text="{Binding Record.ItemLevelText}" />
+                                </Grid>
+                                <Border Height="1" Background="#25FFFFFF" />
+                                <TextBlock Classes="itemTooltipEnhancements" Text="{Binding Enhancements}" TextWrapping="Wrap" />
+                                <TextBlock Classes="itemTooltipBody" Text="{Binding TooltipDetails}" IsVisible="{Binding HasTooltipDetails}" TextWrapping="Wrap" />
+                              </StackPanel>
+                            </Border>
+                          </ToolTip.Tip>
+                        </Border>
+                      </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                  </ItemsControl>
+                </ScrollViewer>
+              </TabItem>
+
+              <TabItem Header="Таланты">
+                <ScrollViewer>
+                  <Grid Margin="20" ColumnDefinitions="*,*" ColumnSpacing="14">
+                    <StackPanel Spacing="8">
+                      <TextBlock Classes="charactersSectionLabel" Text="ТАЛАНТЫ" />
+                      <ItemsControl ItemsSource="{Binding Character.Talents}">
+                        <ItemsControl.ItemTemplate>
+                          <DataTemplate x:DataType="bridge:BridgeTalentRecord">
+                            <Border Classes="dataRow">
+                              <Grid ColumnDefinitions="*,Auto">
+                                <StackPanel Spacing="3">
+                                  <TextBlock Classes="dataName" Text="{Binding DisplayName}" />
+                                  <TextBlock Classes="dataMeta" Text="{Binding Position}" />
+                                </StackPanel>
+                                <TextBlock Grid.Column="1" Classes="selectedMark" IsVisible="{Binding Selected}" Text="ВЫБРАН" />
+                              </Grid>
+                            </Border>
+                          </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                      </ItemsControl>
+                    </StackPanel>
+                    <StackPanel Grid.Column="1" Spacing="8">
+                      <TextBlock Classes="charactersSectionLabel" Text="СИМВОЛЫ" />
+                      <ItemsControl ItemsSource="{Binding Character.Glyphs}">
+                        <ItemsControl.ItemTemplate>
+                          <DataTemplate x:DataType="bridge:BridgeGlyphRecord">
+                            <Border Classes="dataRow">
+                              <StackPanel Spacing="3">
+                                <TextBlock Classes="dataName" Text="{Binding DisplayName}" />
+                                <TextBlock Classes="dataMeta" Text="{Binding Position}" />
+                              </StackPanel>
+                            </Border>
+                          </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                      </ItemsControl>
+                    </StackPanel>
+                  </Grid>
+                </ScrollViewer>
+              </TabItem>
+
+              <TabItem Header="Квесты">
+                <ScrollViewer>
+                  <ItemsControl
+                      Margin="20"
+                      HorizontalAlignment="Stretch"
+                      ItemsSource="{Binding QuestGroups}">
+                    <ItemsControl.ItemTemplate>
+                      <DataTemplate x:DataType="vm:QuestGroupViewModel">
+                        <StackPanel Margin="0,0,0,16" Spacing="7">
+                          <Grid ColumnDefinitions="*,Auto">
+                            <TextBlock Classes="questGroupTitle" Text="{Binding Name}" />
+                            <TextBlock Grid.Column="1" Classes="questGroupCount" Text="{Binding CountText}" />
+                          </Grid>
+                          <ItemsControl ItemsSource="{Binding Quests}">
+                            <ItemsControl.ItemTemplate>
+                              <DataTemplate x:DataType="vm:QuestItemViewModel">
+                                <Button Classes="questRow" Command="{Binding OpenCommand}">
+                                  <Grid ColumnDefinitions="*,Auto" ColumnSpacing="16">
+                                    <StackPanel Spacing="4">
+                                      <StackPanel Orientation="Horizontal" Spacing="8">
+                                        <TextBlock Classes="dataName" Text="{Binding DisplayTitle}" />
+                                        <TextBlock Classes="questLevel" Text="{Binding LevelText}" />
+                                      </StackPanel>
+                                      <TextBlock
+                                          Classes="questObjectives"
+                                          Text="{Binding ObjectivesText}"
+                                          IsVisible="{Binding HasObjectives}"
+                                          MaxLines="2"
+                                          TextTrimming="CharacterEllipsis"
+                                          TextWrapping="Wrap" />
+                                    </StackPanel>
+                                    <TextBlock Grid.Column="1" Classes="questState" Text="{Binding State}" />
+                                  </Grid>
+                                </Button>
+                              </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                          </ItemsControl>
+                        </StackPanel>
+                      </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                  </ItemsControl>
+                </ScrollViewer>
+              </TabItem>
+
+              <TabItem Header="Характеристики">
+                <ScrollViewer>
+                  <ItemsControl Margin="20" ItemsSource="{Binding StatGroups}">
+                    <ItemsControl.ItemTemplate>
+                      <DataTemplate x:DataType="vm:StatGroupViewModel">
+                        <StackPanel Margin="0,0,0,16" Spacing="8">
+                          <TextBlock Classes="charactersSectionLabel" Text="{Binding Name}" />
+                          <ItemsControl ItemsSource="{Binding Rows}">
+                            <ItemsControl.ItemTemplate>
+                              <DataTemplate x:DataType="vm:StatRowViewModel">
+                                <Border Classes="dataRow">
+                                  <Grid ColumnDefinitions="*,Auto">
+                                    <TextBlock Classes="dataMeta" Text="{Binding Label}" />
+                                    <TextBlock Grid.Column="1" Classes="dataName" Text="{Binding Value}" />
+                                  </Grid>
+                                </Border>
+                              </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                          </ItemsControl>
+                        </StackPanel>
+                      </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                  </ItemsControl>
+                </ScrollViewer>
+              </TabItem>
+
+              <TabItem Header="Валюты">
+                <ScrollViewer>
+                  <ItemsControl Margin="20" ItemsSource="{Binding Currencies}">
+                    <ItemsControl.ItemTemplate>
+                      <DataTemplate x:DataType="vm:CurrencyViewModel">
+                        <Border Classes="dataRow" Margin="0,0,0,6">
+                          <Grid ColumnDefinitions="Auto,*,Auto">
+                            <Border
+                                Width="34"
+                                Height="34"
+                                Margin="0,0,12,0"
+                                CornerRadius="6"
+                                IsVisible="{Binding HasIcon}">
+                              <Image Source="{Binding Icon}" Stretch="UniformToFill" />
+                            </Border>
+                            <StackPanel Grid.Column="1" Spacing="3" VerticalAlignment="Center">
+                              <TextBlock
+                                  Classes="questGroupTitle"
+                                  IsVisible="{Binding IsHeader}"
+                                  Text="{Binding Record.Name}" />
+                              <TextBlock
+                                  Classes="dataName"
+                                  IsVisible="{Binding !IsHeader}"
+                                  Text="{Binding Record.Name}" />
+                              <TextBlock
+                                  Classes="dataMeta"
+                                  IsVisible="{Binding !IsHeader}"
+                                  Text="{Binding Record.LimitText}" />
+                            </StackPanel>
+                            <TextBlock
+                                Grid.Column="2"
+                                Classes="dataName"
+                                IsVisible="{Binding !IsHeader}"
+                                Text="{Binding Record.CountText}" />
+                          </Grid>
+                        </Border>
+                      </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                  </ItemsControl>
+                </ScrollViewer>
+              </TabItem>
+
+              <TabItem Header="Репутации">
+                <ScrollViewer>
+                  <ItemsControl Margin="20" ItemsSource="{Binding Reputations}">
+                    <ItemsControl.ItemTemplate>
+                      <DataTemplate x:DataType="bridge:BridgeReputationRecord">
+                        <Border Classes="dataRow" Margin="0,0,0,6">
+                          <StackPanel Spacing="5">
+                            <TextBlock
+                                Classes="questGroupTitle"
+                                IsVisible="{Binding IsHeader}"
+                                Text="{Binding Name}" />
+                            <Grid
+                                RowDefinitions="Auto,Auto,Auto"
+                                IsVisible="{Binding !IsHeader}">
+                              <Grid Grid.Row="0" ColumnDefinitions="*,Auto">
+                                <TextBlock Classes="dataName" Text="{Binding Name}" />
+                                <TextBlock
+                                    Grid.Column="1"
+                                    Classes="dataMeta"
+                                    Text="{Binding StandingText}" />
+                              </Grid>
+                              <Grid
+                                  Grid.Row="1"
+                                  Margin="0,6,0,0"
+                                  ColumnDefinitions="*,Auto"
+                                  ColumnSpacing="10"
+                                  IsVisible="{Binding HasProgress}">
+                                <ProgressBar
+                                    Height="8"
+                                    Maximum="100"
+                                    Value="{Binding ProgressBarValue}"
+                                    VerticalAlignment="Center" />
+                                <TextBlock
+                                    Grid.Column="1"
+                                    Classes="dataMeta"
+                                    VerticalAlignment="Center"
+                                    Text="{Binding ProgressText}" />
+                              </Grid>
+                              <TextBlock
+                                  Grid.Row="2"
+                                  Margin="0,4,0,0"
+                                  Classes="dataMeta"
+                                  Text="{Binding FlagsText}" />
+                            </Grid>
+                          </StackPanel>
+                        </Border>
+                      </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                  </ItemsControl>
+                </ScrollViewer>
+              </TabItem>
+
+              <TabItem Header="Локация">
+                <ScrollViewer>
+                  <Grid Margin="24" ColumnDefinitions="*,*" ColumnSpacing="14" RowDefinitions="Auto,Auto" RowSpacing="14">
+                    <Border Classes="summaryCard">
+                      <StackPanel Spacing="10">
+                        <TextBlock Classes="summaryTitle" Text="ЗОНА" />
+                        <TextBlock Classes="summaryValue" Text="{Binding Character.Location.ZoneText, TargetNullValue=—}" />
+                        <TextBlock Classes="summaryMeta" Text="{Binding Character.Location.SubZoneText}" />
+                        <TextBlock Classes="summaryMeta" Text="{Binding Character.Location.RealZoneText}" />
+                      </StackPanel>
+                    </Border>
+                    <Border Grid.Column="1" Classes="summaryCard">
+                      <StackPanel Spacing="10">
+                        <TextBlock Classes="summaryTitle" Text="КАРТА" />
+                        <TextBlock Classes="summaryValue" Text="{Binding Character.Location.MapName, TargetNullValue=—}" />
+                        <TextBlock Classes="summaryMeta" Text="{Binding Character.Location.MapAreaId, StringFormat=ID карты: {0}}" />
+                        <TextBlock Classes="summaryMeta" Text="{Binding Character.Location.CoordinatesText}" />
+                      </StackPanel>
+                    </Border>
+                    <Border Grid.Row="1" Classes="summaryCard">
+                      <StackPanel Spacing="10">
+                        <TextBlock Classes="summaryTitle" Text="ИНСТАНС" />
+                        <TextBlock Classes="summaryValue" Text="{Binding Character.Location.InstanceText}" />
+                        <TextBlock Classes="summaryMeta" Text="{Binding Character.Location.InstanceName}" />
+                        <TextBlock Classes="summaryMeta" Text="{Binding Character.Location.DifficultyName}" />
+                      </StackPanel>
+                    </Border>
+                    <Border Grid.Row="1" Grid.Column="1" Classes="summaryCard">
+                      <StackPanel Spacing="10">
+                        <TextBlock Classes="summaryTitle" Text="КАМЕНЬ ВОЗВРАЩЕНИЯ" />
+                        <TextBlock Classes="summaryValue" Text="{Binding Character.Location.BindLocation, TargetNullValue=—}" />
+                      </StackPanel>
+                    </Border>
+                  </Grid>
+                </ScrollViewer>
+              </TabItem>
+
+              <TabItem Header="Общение">
+                <ScrollViewer>
+                  <Grid Margin="20" ColumnDefinitions="*,*" ColumnSpacing="14">
+                    <StackPanel Spacing="8">
+                      <TextBlock Classes="charactersSectionLabel" Text="ДРУЗЬЯ" />
+                      <ItemsControl ItemsSource="{Binding Character.Friends}">
+                        <ItemsControl.ItemTemplate>
+                          <DataTemplate x:DataType="bridge:BridgeSocialRecord">
+                            <Border Classes="dataRow">
+                              <StackPanel Spacing="3">
+                                <TextBlock Classes="dataName" Text="{Binding DisplayName}" />
+                                <TextBlock Classes="dataMeta" Text="{Binding Details}" />
+                              </StackPanel>
+                            </Border>
+                          </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                      </ItemsControl>
+                    </StackPanel>
+                    <StackPanel Grid.Column="1" Spacing="8">
+                      <TextBlock Classes="charactersSectionLabel" Text="ЧЁРНЫЙ СПИСОК" />
+                      <ItemsControl ItemsSource="{Binding Character.Ignores}">
+                        <ItemsControl.ItemTemplate>
+                          <DataTemplate x:DataType="bridge:BridgeSocialRecord">
+                            <Border Classes="dataRow danger">
+                              <TextBlock Classes="dataName" Text="{Binding DisplayName}" />
+                            </Border>
+                          </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                      </ItemsControl>
+                    </StackPanel>
+                  </Grid>
+                </ScrollViewer>
+              </TabItem>
+            </TabControl>
+          </Grid>
+        </Border>
+      </Grid>
+    </Grid>
+  </Grid>
+</Window>

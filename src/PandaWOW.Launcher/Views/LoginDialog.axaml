@@ -1,0 +1,65 @@
+<Window
+    x:Class="PandaWOW.Launcher.Views.LoginDialog"
+    x:DataType="vm:LoginDialogViewModel"
+    xmlns="https://github.com/avaloniaui"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:vm="using:PandaWOW.Launcher.ViewModels"
+    Title="{Binding Text.LoginDialogTitle}"
+    Width="420"
+    SizeToContent="Height"
+    CanResize="False"
+    WindowStartupLocation="CenterOwner"
+    Background="#121722"
+    ShowInTaskbar="False">
+
+  <Border
+      Margin="24"
+      Padding="24"
+      Background="#E1141924"
+      BorderBrush="#2CFFFFFF"
+      BorderThickness="1"
+      CornerRadius="8">
+    <StackPanel Spacing="18">
+      <TextBlock Classes="settingsTitle" Text="{Binding Text.LoginDialogTitle}" />
+
+      <StackPanel Spacing="7">
+        <TextBlock Classes="settingsLabel" Text="{Binding Text.LoginField}" />
+        <TextBox Text="{Binding Login, Mode=TwoWay}" />
+      </StackPanel>
+
+      <StackPanel Spacing="7">
+        <TextBlock Classes="settingsLabel" Text="{Binding Text.PasswordField}" />
+        <TextBox
+            PasswordChar="•"
+            Text="{Binding Password, Mode=TwoWay}" />
+      </StackPanel>
+
+      <TextBlock
+          Classes="muted"
+          Text="{Binding Text.TwoFactorHint}"
+          TextWrapping="Wrap" />
+
+      <TextBlock
+          Classes="settingsSaved"
+          Foreground="#F28B82"
+          IsVisible="{Binding HasErrorMessage}"
+          Text="{Binding ErrorMessage}"
+          TextWrapping="Wrap" />
+
+      <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="10">
+        <Button
+            Grid.Column="1"
+            Classes="outline"
+            Command="{Binding CancelCommand}"
+            Content="{Binding Text.Cancel}"
+            MinWidth="110" />
+        <Button
+            Grid.Column="2"
+            Classes="settingsSave"
+            Command="{Binding OkCommand}"
+            Content="{Binding Text.AddAccount}"
+            MinWidth="110" />
+      </Grid>
+    </StackPanel>
+  </Border>
+</Window>

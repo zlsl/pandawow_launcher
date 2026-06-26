@@ -1,0 +1,776 @@
+<Window
+    x:Class="PandaWOW.Launcher.Views.MainWindow"
+    x:DataType="vm:MainWindowViewModel"
+    xmlns="https://github.com/avaloniaui"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+    xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+    xmlns:model="using:PandaWOW.Launcher.Models"
+    xmlns:vm="using:PandaWOW.Launcher.ViewModels"
+    Title="PandaWOW Launcher"
+    Icon="avares://PandaWOW.Launcher/Assets/app.ico"
+    Width="1200"
+    Height="720"
+    MinWidth="1200"
+    MinHeight="720"
+    MaxWidth="1200"
+    MaxHeight="720"
+    CanResize="False"
+    CanMaximize="False"
+    WindowState="Normal"
+    Background="#0A0D15"
+    WindowStartupLocation="CenterScreen"
+    mc:Ignorable="d">
+
+  <Grid>
+    <Image
+        Source="avares://PandaWOW.Launcher/Assets/launcher-background.png"
+        Stretch="UniformToFill" />
+
+    <Border>
+      <Border.Background>
+        <LinearGradientBrush StartPoint="0%,0%" EndPoint="100%,100%">
+          <GradientStop Offset="0" Color="#E80A0D15" />
+          <GradientStop Offset="0.48" Color="#990A0D15" />
+          <GradientStop Offset="1" Color="#D9121723" />
+        </LinearGradientBrush>
+      </Border.Background>
+    </Border>
+
+    <Grid RowDefinitions="84,*,132">
+      <Border Grid.Row="0" Classes="topBar">
+        <Grid Margin="32,0" ColumnDefinitions="Auto,*,Auto">
+          <StackPanel VerticalAlignment="Center" Spacing="-4">
+            <TextBlock Classes="brand" Text="PANDAWOW" />
+            <TextBlock Classes="brandCaption" Text="GAME LAUNCHER" />
+          </StackPanel>
+
+          <StackPanel
+              Grid.Column="1"
+              Margin="56,0,0,0"
+              VerticalAlignment="Center"
+              Orientation="Horizontal"
+              Spacing="6">
+            <Button Classes="nav" Command="{Binding OpenWebsiteCommand}" Content="{Binding Text.Website}" />
+            <Button Classes="nav" Command="{Binding OpenForumCommand}" Content="{Binding Text.Forum}" />
+            <Button Classes="nav" Command="{Binding OpenAccountCommand}" Content="{Binding Text.Account}" />
+            <Button Classes="nav" Command="{Binding OpenLogsCommand}" Content="{Binding Text.RaidLogs}" />
+          </StackPanel>
+
+          <Grid
+              x:Name="AccountButton"
+              Grid.Column="2"
+              Width="270"
+              Height="56"
+              VerticalAlignment="Center"
+              ColumnDefinitions="*,48">
+            <Border
+                Grid.ColumnSpan="2"
+                Classes="accountButtonFrame" />
+            <Button
+                Grid.Column="0"
+                Classes="accountButton accountPrimary"
+                Command="{Binding LoginCommand}"
+                Content="{Binding LoginButtonText}" />
+            <ToggleButton
+                Grid.Column="1"
+                Classes="accountButton accountArrow"
+                IsChecked="{Binding IsAccountMenuOpen, Mode=TwoWay}">
+              <Path
+                  Width="12"
+                  Height="7"
+                  Data="M 1,1 L 6,6 L 11,1"
+                  Stroke="#F5C36E"
+                  StrokeThickness="1.5"
+                  StrokeLineCap="Round"
+                  StrokeJoin="Round" />
+            </ToggleButton>
+            <Popup
+                Grid.ColumnSpan="2"
+                IsOpen="{Binding IsAccountMenuOpen, Mode=TwoWay}"
+                Placement="Bottom"
+                PlacementTarget="{Binding #AccountButton}"
+                VerticalOffset="6">
+              <Border
+                  Width="{Binding #AccountButton.Bounds.Width}"
+                  Classes="accountMenu">
+                <ItemsControl
+                    HorizontalAlignment="Stretch"
+                    ItemsSource="{Binding Accounts}">
+                  <ItemsControl.ItemTemplate>
+                  <DataTemplate x:DataType="vm:LauncherAccountOption">
+                    <Button
+                        Width="{Binding #AccountButton.Bounds.Width}"
+                        Classes="accountMenuItem"
+                        Command="{Binding SelectCommand}"
+                        Content="{Binding Login}" />
+                  </DataTemplate>
+                  </ItemsControl.ItemTemplate>
+                </ItemsControl>
+              </Border>
+            </Popup>
+          </Grid>
+        </Grid>
+      </Border>
+
+      <Grid Grid.Row="1" Margin="32,28,32,24" ColumnDefinitions="*,340" ColumnSpacing="24">
+        <Grid RowDefinitions="Auto,*,Auto" IsVisible="{Binding IsLauncherHomeVisible}">
+          <StackPanel>
+            <TextBlock Classes="eyebrow" Text="{Binding Text.Eyebrow}" />
+            <TextBlock Classes="heroTitle" Text="{Binding Text.HeroTitle}" />
+            <TextBlock
+                Classes="heroSubtitle"
+                Text="{Binding Text.HeroSubtitle}"
+                TextWrapping="Wrap"
+                MaxWidth="570" />
+          </StackPanel>
+
+          <StackPanel Grid.Row="2" Spacing="14">
+            <Grid ColumnDefinitions="*,Auto">
+              <TextBlock Classes="sectionTitle" Text="{Binding Text.LatestNews}" />
+              <Button
+                  Grid.Column="1"
+                  Classes="textButton"
+                  Command="{Binding OpenWebsiteCommand}"
+                  Content="{Binding Text.AllNews}" />
+            </Grid>
+
+            <ScrollViewer
+                x:Name="NewsScrollViewer"
+                HorizontalScrollBarVisibility="Auto"
+                VerticalScrollBarVisibility="Disabled"
+                PointerWheelChanged="OnNewsPointerWheelChanged">
+              <ItemsControl
+                  Margin="0,0,0,10"
+                  ItemsSource="{Binding News}">
+                <ItemsControl.ItemsPanel>
+                  <ItemsPanelTemplate>
+                    <StackPanel Orientation="Horizontal" Spacing="12" />
+                  </ItemsPanelTemplate>
+                </ItemsControl.ItemsPanel>
+                <ItemsControl.ItemTemplate>
+                  <DataTemplate x:DataType="model:NewsItem">
+                    <Button
+                        Classes="newsCard"
+                        Width="230"
+                        Height="190"
+                        Command="{Binding ViewCommand}">
+                      <Grid RowDefinitions="68,Auto,*,Auto">
+                        <Border Grid.Row="0" Margin="-16,-16,-16,0" CornerRadius="6,6,0,0" ClipToBounds="True">
+                          <Grid>
+                            <Border Background="#281D2A3A" />
+                            <Border
+                                IsVisible="{Binding ShowCalendarFallback}"
+                                Background="#15101F">
+                              <Grid>
+                                <Border
+                                    Width="42"
+                                    Height="42"
+                                    HorizontalAlignment="Center"
+                                    VerticalAlignment="Center"
+                                    Background="#2CB77CFF"
+                                    BorderBrush="#A8B77CFF"
+                                    BorderThickness="1"
+                                    CornerRadius="10">
+                                  <TextBlock
+                                      HorizontalAlignment="Center"
+                                      VerticalAlignment="Center"
+                                      Foreground="#E8D8FF"
+                                      FontSize="22"
+                                      FontWeight="Black"
+                                      Text="✦" />
+                                </Border>
+                              </Grid>
+                            </Border>
+                            <Image
+                                IsVisible="{Binding HasImage}"
+                                Source="{Binding Image}"
+                                Stretch="UniformToFill" />
+                            <Border>
+                              <Border.Background>
+                                <LinearGradientBrush StartPoint="50%,0%" EndPoint="50%,100%">
+                                  <GradientStop Offset="0" Color="#08000000" />
+                                  <GradientStop Offset="1" Color="#B0121723" />
+                                </LinearGradientBrush>
+                              </Border.Background>
+                            </Border>
+                            <Border
+                                Margin="9"
+                                Padding="7,3"
+                                HorizontalAlignment="Left"
+                                VerticalAlignment="Bottom"
+                                IsVisible="{Binding HasCalendarStatus}"
+                                Background="#D1120D1B"
+                                BorderBrush="#78B77CFF"
+                                BorderThickness="1"
+                                CornerRadius="8">
+                              <TextBlock
+                                  Classes="calendarStatus"
+                                  MaxWidth="196"
+                                  Text="{Binding CalendarStatus}"
+                                  TextTrimming="CharacterEllipsis" />
+                            </Border>
+                          </Grid>
+                        </Border>
+                        <Border
+                            Grid.Row="1"
+                            Margin="0,10,0,0"
+                            Width="40"
+                            Height="3"
+                            HorizontalAlignment="Left"
+                            Background="{Binding AccentColor}"
+                            CornerRadius="2" />
+                        <TextBlock
+                            Grid.Row="2"
+                            Margin="0,8,0,4"
+                            Classes="newsTitle"
+                            Text="{Binding Title}"
+                            TextWrapping="Wrap" />
+                        <TextBlock
+                            Grid.Row="3"
+                            Classes="newsSummary"
+                            MaxHeight="30"
+                            Text="{Binding Summary}"
+                            TextTrimming="CharacterEllipsis"
+                            TextWrapping="Wrap" />
+                      </Grid>
+                    </Button>
+                  </DataTemplate>
+                </ItemsControl.ItemTemplate>
+              </ItemsControl>
+            </ScrollViewer>
+          </StackPanel>
+        </Grid>
+
+        <Border
+            Classes="sidePanel"
+            IsVisible="{Binding IsSettingsPanelVisible}">
+          <Grid RowDefinitions="*,Auto">
+            <ScrollViewer>
+            <StackPanel Margin="0,0,8,0" Spacing="14">
+              <Border Classes="settingsGroup">
+                <Grid ColumnDefinitions="*,*" ColumnSpacing="18">
+                  <StackPanel Spacing="9">
+                    <TextBlock
+                        Classes="settingsLabel"
+                        Text="{Binding Text.LauncherLanguage}" />
+                    <ComboBox
+                        HorizontalAlignment="Stretch"
+                        ItemsSource="{Binding LauncherLanguages}"
+                        SelectedItem="{Binding SelectedLauncherLanguage, Mode=TwoWay}" />
+                  </StackPanel>
+
+                  <StackPanel Grid.Column="1" Spacing="9">
+                    <TextBlock
+                        Classes="settingsLabel"
+                        Text="{Binding Text.GameLanguage}" />
+                    <ComboBox
+                        HorizontalAlignment="Stretch"
+                        ItemsSource="{Binding GameLanguages}"
+                        SelectedItem="{Binding SelectedGameLanguage, Mode=TwoWay}" />
+                  </StackPanel>
+                </Grid>
+              </Border>
+
+              <Border Classes="settingsGroup">
+                <Grid ColumnDefinitions="*,1,*" ColumnSpacing="22">
+                  <StackPanel
+                      VerticalAlignment="Center"
+                      Spacing="18">
+                    <CheckBox
+                        Classes="settingsCheck"
+                        Content="{Binding Text.Use64BitClient}"
+                        IsChecked="{Binding Use64BitClient, Mode=TwoWay}" />
+                    <CheckBox
+                        Classes="settingsCheck"
+                        Content="{Binding Text.EnableConsole}"
+                        IsChecked="{Binding EnableConsole, Mode=TwoWay}" />
+                    <CheckBox
+                        Classes="settingsCheck"
+                        Content="{Binding Text.TransferGameData}"
+                        IsChecked="{Binding TransferGameData, Mode=TwoWay}" />
+                    <CheckBox
+                        Classes="settingsCheck"
+                        Content="{Binding Text.EnableDxvk}"
+                        IsChecked="{Binding EnableDxvk, Mode=TwoWay}"
+                        IsVisible="{Binding IsDxvkAvailable}" />
+                    <CheckBox
+                        Classes="settingsCheck"
+                        Content="{Binding Text.DxvkHud}"
+                        IsChecked="{Binding DxvkHud, Mode=TwoWay}"
+                        IsEnabled="{Binding CanEnableDxvkHud}"
+                        IsVisible="{Binding IsDxvkAvailable}" />
+                  </StackPanel>
+
+                  <Border
+                      Grid.Column="1"
+                      Background="#24FFFFFF" />
+
+                  <StackPanel
+                      Grid.Column="2"
+                      VerticalAlignment="Center"
+                      Spacing="9">
+                    <TextBlock
+                        Classes="settingsLabel"
+                        Text="{Binding Text.GraphicsApi}" />
+                    <ComboBox
+                        HorizontalAlignment="Stretch"
+                        ItemsSource="{Binding GraphicsApiOptions}"
+                        SelectedItem="{Binding SelectedGraphicsApi, Mode=TwoWay}" />
+                  </StackPanel>
+                </Grid>
+              </Border>
+
+              <Border Classes="settingsGroup">
+                <Grid ColumnDefinitions="*,*" ColumnSpacing="18">
+                  <StackPanel Spacing="9">
+                    <TextBlock Classes="settingsLabel" Text="{Binding Text.Realm}" />
+                    <ComboBox
+                        ItemsSource="{Binding Realms}"
+                        SelectedItem="{Binding SelectedRealm, Mode=TwoWay}"
+                        IsEnabled="{Binding HasRealms}" />
+                  </StackPanel>
+                  <StackPanel Grid.Column="1" Spacing="9">
+                    <TextBlock Classes="settingsLabel" Text="{Binding Text.SavedAccounts}" />
+                    <ComboBox
+                        ItemsSource="{Binding Accounts}"
+                        SelectedItem="{Binding SelectedAccount, Mode=TwoWay}" />
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                      <Button
+                          Classes="outline"
+                          Command="{Binding AddAccountCommand}"
+                          Content="{Binding Text.AddAccount}" />
+                      <Button
+                          Classes="outline"
+                          Command="{Binding DeleteAccountCommand}"
+                          Content="{Binding Text.DeleteAccount}"
+                          IsEnabled="{Binding CanDeleteAccount}" />
+                    </StackPanel>
+                  </StackPanel>
+                </Grid>
+              </Border>
+
+              <Border Classes="settingsGroup">
+                <StackPanel Orientation="Horizontal" Spacing="10">
+                  <Button
+                      Classes="outline"
+                      Command="{Binding CheckFilesCommand}"
+                      Content="{Binding Text.FullCheck}"
+                      IsEnabled="{Binding !IsBusy}" />
+                  <Button
+                      Classes="outline"
+                      Command="{Binding UpdateWineCommand}"
+                      Content="{Binding Text.UpdateWine}"
+                      IsVisible="{Binding IsWineAvailable}"
+                      IsEnabled="{Binding !IsBusy}" />
+                  <Button
+                      x:Name="UpdateLauncherButton"
+                      Classes="outline"
+                      Content="{Binding Text.UpdateLauncher}"
+                      Click="OnUpdateLauncherClick"
+                      IsVisible="{Binding IsLauncherUpdateAvailable}"
+                      IsEnabled="{Binding !IsBusy}"
+                      ToolTip.Tip="{Binding Text.UpdateLauncherHoldHint}" />
+                </StackPanel>
+              </Border>
+            </StackPanel>
+            </ScrollViewer>
+
+            <Grid
+                Grid.Row="1"
+                Margin="0,18,0,0"
+                ColumnDefinitions="*,Auto">
+              <TextBlock
+                  VerticalAlignment="Center"
+                  Classes="settingsSaved"
+                  IsVisible="{Binding HasSettingsMessage}"
+                  Text="{Binding SettingsMessage}" />
+              <Button
+                  Grid.Column="1"
+                  Classes="settingsSave"
+                  Command="{Binding SaveSettingsCommand}"
+                  Content="{Binding Text.Save}" />
+            </Grid>
+          </Grid>
+        </Border>
+
+        <Border
+            Classes="sidePanel"
+            IsVisible="{Binding IsAddonsPanelVisible}">
+          <Grid RowDefinitions="Auto,*">
+            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+              <Grid VerticalAlignment="Center">
+                <TextBlock
+                    VerticalAlignment="Center"
+                    Classes="addonsCatalogState"
+                    IsVisible="{Binding HasAddonsCatalog}"
+                    Text="{Binding AddonsPackVersionText}" />
+              <TextBlock
+                  VerticalAlignment="Center"
+                  Classes="addonsCatalogState"
+                  IsVisible="{Binding ShowAddonsEmptyState}"
+                  Text="{Binding Text.AddonsNotInstalled}" />
+              </Grid>
+              <Button
+                  Grid.Column="1"
+                  Classes="addonsRefresh"
+                  Command="{Binding UpdateAddonsCatalogCommand}"
+                  IsEnabled="{Binding !IsBusy}"
+                  ToolTip.Tip="{Binding Text.UpdateAddonsCatalog}">
+                <TextBlock Text="↻" />
+              </Button>
+            </Grid>
+
+            <ScrollViewer Grid.Row="1" Margin="0,16,0,0">
+              <ItemsControl ItemsSource="{Binding Addons}">
+                <ItemsControl.ItemTemplate>
+                  <DataTemplate>
+                    <Border Classes="addonCard" Margin="0,0,0,8">
+                      <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="13">
+                        <Border Classes="addonIcon">
+                          <Path
+                              Width="18"
+                              Height="18"
+                              HorizontalAlignment="Center"
+                              VerticalAlignment="Center"
+                              Data="M20.5,11 H19 V7 C19,5.9 18.1,5 17,5 H13 V3.5 C13,2.12 11.88,1 10.5,1 C9.12,1 8,2.12 8,3.5 V5 H4 C2.9,5 2,5.9 2,7 V11 H3.5 C4.88,11 6,12.12 6,13.5 C6,14.88 4.88,16 3.5,16 H2 V20 C2,21.1 2.9,22 4,22 H8 V20.5 C8,19.12 9.12,18 10.5,18 C11.88,18 13,19.12 13,20.5 V22 H17 C18.1,22 19,21.1 19,20 V16 H20.5 C21.88,16 23,14.88 23,13.5 C23,12.12 21.88,11 20.5,11 Z"
+                              Fill="#F2A93B"
+                              Stretch="Uniform" />
+                        </Border>
+                        <StackPanel
+                            Grid.Column="1"
+                            VerticalAlignment="Center"
+                            Spacing="4">
+                          <TextBlock
+                              Classes="addonTitle"
+                              Text="{Binding Title}"
+                              TextWrapping="Wrap" />
+                          <TextBlock
+                              Classes="addonDescription"
+                              Text="{Binding Description}"
+                              TextTrimming="CharacterEllipsis" />
+                        </StackPanel>
+                        <CheckBox
+                            Grid.Column="2"
+                            VerticalAlignment="Center"
+                            Classes="addonToggle"
+                            IsChecked="{Binding IsEnabled, Mode=TwoWay}"
+                            IsEnabled="{Binding CanToggle}" />
+                      </Grid>
+                    </Border>
+                  </DataTemplate>
+                </ItemsControl.ItemTemplate>
+              </ItemsControl>
+            </ScrollViewer>
+          </Grid>
+        </Border>
+
+        <Border
+            Grid.ColumnSpan="2"
+            Classes="newsDetail"
+            IsVisible="{Binding IsNewsDetailVisible}">
+          <Grid>
+            <ScrollViewer
+                Classes="newsArticleScroll"
+                HorizontalScrollBarVisibility="Disabled"
+                VerticalScrollBarVisibility="Auto">
+              <StackPanel>
+                <Border Height="230" Classes="newsHero" ClipToBounds="True">
+                  <Grid>
+                    <Border Background="#202735">
+                      <Border.Background>
+                        <LinearGradientBrush StartPoint="0%,0%" EndPoint="100%,100%">
+                          <GradientStop Offset="0" Color="#202735" />
+                          <GradientStop Offset="1" Color="#101621" />
+                        </LinearGradientBrush>
+                      </Border.Background>
+                    </Border>
+
+                    <Image
+                        IsVisible="{Binding SelectedNews.HasImage}"
+                        Source="{Binding SelectedNews.Image}"
+                        Stretch="UniformToFill" />
+
+                    <Border
+                        IsVisible="{Binding SelectedNews.ShowCalendarFallback}"
+                        Background="#15101F">
+                      <Border
+                          Width="86"
+                          Height="86"
+                          HorizontalAlignment="Center"
+                          VerticalAlignment="Center"
+                          Background="#2CB77CFF"
+                          BorderBrush="#A8B77CFF"
+                          BorderThickness="1"
+                          CornerRadius="20">
+                        <TextBlock
+                            HorizontalAlignment="Center"
+                            VerticalAlignment="Center"
+                            Foreground="#E8D8FF"
+                            FontSize="42"
+                            FontWeight="Black"
+                            Text="✦" />
+                      </Border>
+                    </Border>
+
+                    <Border>
+                      <Border.Background>
+                        <LinearGradientBrush StartPoint="50%,0%" EndPoint="50%,100%">
+                          <GradientStop Offset="0.05" Color="#25000000" />
+                          <GradientStop Offset="1" Color="#F00D111A" />
+                        </LinearGradientBrush>
+                      </Border.Background>
+                    </Border>
+
+                    <StackPanel
+                        Margin="68,28,68,24"
+                        VerticalAlignment="Bottom"
+                        Spacing="8">
+                      <TextBlock
+                          Classes="newsDetailDate"
+                          Text="{Binding SelectedNews.PublishedAt}" />
+                      <TextBlock
+                          Classes="newsDetailTitle"
+                          Text="{Binding SelectedNews.Title}"
+                          TextWrapping="Wrap" />
+                      <TextBlock
+                          Classes="newsDetailSummary"
+                          MaxWidth="900"
+                          Text="{Binding SelectedNews.Summary}"
+                          TextWrapping="Wrap" />
+                    </StackPanel>
+                  </Grid>
+                </Border>
+
+                <StackPanel Margin="68,30,68,46" Spacing="18">
+                  <StackPanel
+                      HorizontalAlignment="Center"
+                      IsVisible="{Binding SelectedNews.IsArticleLoading}"
+                      Spacing="10">
+                    <ProgressBar
+                        Width="220"
+                        Height="4"
+                        IsIndeterminate="True" />
+                    <TextBlock
+                        Classes="newsArticleStatus"
+                        Text="{Binding Text.LoadingArticle}" />
+                  </StackPanel>
+
+                  <TextBlock
+                      Classes="newsArticleBody"
+                      IsVisible="{Binding SelectedNews.HasArticleText}"
+                      Text="{Binding SelectedNews.ArticleText}"
+                      TextWrapping="Wrap" />
+
+                  <StackPanel
+                      IsVisible="{Binding SelectedNews.HasArticleStatus}"
+                      HorizontalAlignment="Center"
+                      Spacing="12">
+                    <TextBlock
+                        MaxWidth="700"
+                        Classes="newsArticleStatus"
+                        Text="{Binding SelectedNews.ArticleStatus}"
+                        TextAlignment="Center"
+                        TextWrapping="Wrap" />
+                    <Button
+                        HorizontalAlignment="Center"
+                        Classes="outline"
+                        Command="{Binding SelectedNews.OpenExternalCommand}"
+                        Content="{Binding Text.OpenPublication}" />
+                  </StackPanel>
+                </StackPanel>
+              </StackPanel>
+            </ScrollViewer>
+
+            <Button
+                HorizontalAlignment="Left"
+                VerticalAlignment="Center"
+                Margin="18,0,0,0"
+                Classes="newsArrow"
+                Command="{Binding PreviousNewsCommand}">
+              <Path
+                  Width="10"
+                  Height="16"
+                  Data="M 9,1 L 2,8 L 9,15"
+                  Stroke="#F5C36E"
+                  StrokeThickness="2"
+                  StrokeLineCap="Round"
+                  StrokeJoin="Round" />
+            </Button>
+
+            <Button
+                HorizontalAlignment="Right"
+                VerticalAlignment="Center"
+                Margin="0,0,18,0"
+                Classes="newsArrow"
+                Command="{Binding NextNewsCommand}">
+              <Path
+                  Width="10"
+                  Height="16"
+                  Data="M 1,1 L 8,8 L 1,15"
+                  Stroke="#F5C36E"
+                  StrokeThickness="2"
+                  StrokeLineCap="Round"
+                  StrokeJoin="Round" />
+            </Button>
+
+            <Button
+                HorizontalAlignment="Right"
+                VerticalAlignment="Top"
+                Margin="0,14,18,0"
+                Classes="newsClose"
+                Command="{Binding BackFromNewsCommand}">
+              <Path
+                  Width="13"
+                  Height="13"
+                  Data="M 1,1 L 12,12 M 12,1 L 1,12"
+                  Stroke="#FFFFFF"
+                  StrokeThickness="1.8"
+                  StrokeLineCap="Round" />
+            </Button>
+          </Grid>
+        </Border>
+
+        <Border
+            Grid.Column="1"
+            Classes="sidePanel"
+            IsVisible="{Binding IsSidePanelVisible}">
+          <StackPanel
+              VerticalAlignment="Center"
+              Spacing="14">
+            <Button
+                Classes="sideAction"
+                Command="{Binding NewsCommand}">
+              <Grid ColumnDefinitions="42,*">
+                <Border Classes="actionIcon">
+                  <TextBlock Text="★" />
+                </Border>
+                <StackPanel
+                    Grid.Column="1"
+                    VerticalAlignment="Center">
+                  <TextBlock Classes="actionTitle" Text="{Binding Text.News}" />
+                  <TextBlock
+                      Classes="actionDescription"
+                      Text="{Binding Text.NewsDescription}" />
+                </StackPanel>
+              </Grid>
+            </Button>
+            <Button
+                Classes="sideAction"
+                Command="{Binding SettingsCommand}">
+              <Grid ColumnDefinitions="42,*">
+                <Border Classes="actionIcon">
+                  <TextBlock Text="⚙" />
+                </Border>
+                <StackPanel
+                    Grid.Column="1"
+                    VerticalAlignment="Center">
+                  <TextBlock Classes="actionTitle" Text="{Binding Text.Settings}" />
+                  <TextBlock
+                      Classes="actionDescription"
+                      Text="{Binding Text.SettingsDescription}" />
+                </StackPanel>
+              </Grid>
+            </Button>
+            <Button
+                Classes="sideAction"
+                Command="{Binding AddonsCommand}">
+              <Grid ColumnDefinitions="42,*">
+                <Border Classes="actionIcon">
+                  <TextBlock Text="+" />
+                </Border>
+                <StackPanel
+                    Grid.Column="1"
+                    VerticalAlignment="Center">
+                  <TextBlock Classes="actionTitle" Text="{Binding Text.Addons}" />
+                  <TextBlock
+                      Classes="actionDescription"
+                      Text="{Binding Text.AddonsDescription}" />
+                </StackPanel>
+              </Grid>
+            </Button>
+            <Button
+                Classes="sideAction"
+                Command="{Binding CharactersCommand}"
+                IsEnabled="{Binding HasCharacters}"
+                ToolTip.Tip="{Binding Text.CharactersUnavailable}">
+              <Grid ColumnDefinitions="42,*">
+                <Border Classes="actionIcon character">
+                  <TextBlock Text="P" />
+                </Border>
+                <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                  <TextBlock Classes="actionTitle" Text="{Binding Text.Characters}" />
+                  <TextBlock Classes="actionDescription" Text="{Binding Text.CharactersDescription}" />
+                </StackPanel>
+              </Grid>
+            </Button>
+            <Button
+                Classes="sideAction repair"
+                Command="{Binding RepairCommand}"
+                IsEnabled="{Binding !IsBusy}">
+              <Grid ColumnDefinitions="42,*">
+                <Border Classes="actionIcon">
+                  <TextBlock Text="✓" />
+                </Border>
+                <StackPanel
+                    Grid.Column="1"
+                    VerticalAlignment="Center">
+                  <TextBlock Classes="actionTitle" Text="{Binding Text.Repair}" />
+                  <TextBlock
+                      Classes="actionDescription"
+                      Text="{Binding Text.RepairDescription}" />
+                </StackPanel>
+              </Grid>
+            </Button>
+          </StackPanel>
+        </Border>
+      </Grid>
+
+      <Border Grid.Row="2" Classes="launchBar">
+        <Grid Margin="32,20" ColumnDefinitions="*,330,230" ColumnSpacing="16">
+          <StackPanel
+              VerticalAlignment="Center"
+              IsVisible="{Binding ShowStatus}"
+              Spacing="4">
+            <StackPanel Orientation="Horizontal" Spacing="9">
+              <Border Classes="statusDot" />
+              <TextBlock Classes="statusTitle" Text="{Binding StatusText}" />
+            </StackPanel>
+            <TextBlock Margin="21,0,0,0" Classes="muted" Text="{Binding StatusDetail}" TextTrimming="CharacterEllipsis" />
+          </StackPanel>
+
+          <StackPanel
+              Grid.Column="1"
+              VerticalAlignment="Center"
+              IsVisible="{Binding ShowProgress}"
+              Spacing="9">
+            <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
+              <TextBlock Classes="progressLabel" Text="{Binding Text.ClientState}" />
+              <Button
+                  Grid.Column="1"
+                  Padding="8,2"
+                  Classes="textButton"
+                  Command="{Binding CancelOperationCommand}"
+                  Content="{Binding Text.CancelOperation}" />
+              <TextBlock Grid.Column="2" Classes="progressLabel" Text="{Binding Progress, StringFormat={}{0:0}%}" />
+            </Grid>
+            <ProgressBar
+                Height="5"
+                Minimum="0"
+                Maximum="100"
+                Value="{Binding Progress}"
+                IsIndeterminate="False" />
+          </StackPanel>
+
+          <Button
+              Grid.Column="2"
+              Classes="play"
+              Classes.ready="{Binding IsClientReady}"
+              Command="{Binding PlayCommand}"
+              Content="{Binding PlayButtonText}"
+              IsEnabled="{Binding !IsBusy}" />
+        </Grid>
+      </Border>
+    </Grid>
+  </Grid>
+</Window>

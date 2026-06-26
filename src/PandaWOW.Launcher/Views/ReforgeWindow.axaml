@@ -1,0 +1,401 @@
+<Window
+
+    x:Class="PandaWOW.Launcher.Views.ReforgeWindow"
+
+    x:DataType="vm:ReforgeWindowViewModel"
+
+    xmlns="https://github.com/avaloniaui"
+
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+
+    xmlns:reforge="using:PandaWOW.Launcher.Reforge"
+
+    xmlns:vm="using:PandaWOW.Launcher.ViewModels"
+
+    Title="Перековка"
+
+    Width="1180"
+
+    Height="760"
+
+    MinWidth="980"
+
+    MinHeight="620"
+
+    Background="#0B0F17"
+
+    WindowStartupLocation="CenterOwner">
+
+  <Window.Styles>
+
+    <Style Selector="Button.reforgeIconButton">
+
+      <Setter Property="Width" Value="28" />
+
+      <Setter Property="Height" Value="28" />
+
+      <Setter Property="Padding" Value="0" />
+
+      <Setter Property="HorizontalContentAlignment" Value="Center" />
+
+      <Setter Property="VerticalContentAlignment" Value="Center" />
+
+    </Style>
+
+    <Style Selector="Path.reforgeIconPath">
+
+      <Setter Property="Width" Value="12" />
+
+      <Setter Property="Height" Value="12" />
+
+      <Setter Property="Stretch" Value="Uniform" />
+
+      <Setter Property="Fill" Value="#CAD3E0" />
+
+    </Style>
+
+    <Style Selector="ListBox.reforgeSlotList">
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="BorderThickness" Value="0" />
+      <Setter Property="Padding" Value="0" />
+    </Style>
+
+    <Style Selector="ListBox.reforgeSlotList ListBoxItem">
+      <Setter Property="Padding" Value="0" />
+      <Setter Property="Margin" Value="0" />
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+    </Style>
+
+  </Window.Styles>
+
+
+
+  <Grid RowDefinitions="Auto,*">
+
+    <Border Classes="guildHeader">
+
+      <StackPanel Margin="26,18" Spacing="6">
+
+        <TextBlock Classes="guildTitle" Text="{Binding CharacterTitle}" />
+
+        <TextBlock Classes="guildMeta" Text="{Binding ClassSubtitle}" />
+
+        <TextBlock
+
+            Classes="guildMeta"
+
+            Foreground="#FFB86C"
+
+            IsVisible="{Binding ShowMissingDataHint}"
+
+            Text="Нет данных о статах предметов. Обновите данные в игре (/reload)."
+
+            TextWrapping="Wrap" />
+
+      </StackPanel>
+
+    </Border>
+
+
+
+    <Grid Grid.Row="1" Margin="18" ColumnDefinitions="*,400" ColumnSpacing="16">
+
+      <Border Classes="guildPanel">
+
+        <Grid RowDefinitions="Auto,*">
+
+          <Grid Margin="12,10,12,8" ColumnDefinitions="*,260,36">
+
+            <TextBlock Classes="guildColumn" Text="ПРЕДМЕТ" />
+
+            <TextBlock Grid.Column="1" Classes="guildColumn" Text="ПЕРЕКОВКА" />
+
+            <TextBlock Grid.Column="2" Classes="guildColumn" HorizontalAlignment="Center" Text="●" />
+
+          </Grid>
+
+          <ListBox
+              Grid.Row="1"
+              Classes="reforgeSlotList"
+              ItemsSource="{Binding Slots}"
+              ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+            <ListBox.ItemTemplate>
+              <DataTemplate x:DataType="vm:ReforgeSlotRowViewModel">
+                <Border Classes="guildMemberRow" Padding="10,8">
+                    <Grid ColumnDefinitions="*,260,36" ColumnSpacing="12">
+                      <Grid ColumnDefinitions="44,*" ColumnSpacing="10">
+                        <Border
+                            Width="40"
+                            Height="40"
+                            Background="#18FFFFFF"
+                            CornerRadius="4">
+                          <Grid>
+                            <Image
+                                Source="{Binding Icon}"
+                                Stretch="UniformToFill"
+                                IsVisible="{Binding HasIcon}" />
+                            <TextBlock
+                                HorizontalAlignment="Center"
+                                VerticalAlignment="Center"
+                                Classes="guildMeta"
+                                IsVisible="{Binding !HasIcon}"
+                                Text="?" />
+                          </Grid>
+                        </Border>
+                        <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
+                          <TextBlock Classes="guildMeta" Text="{Binding SlotName}" />
+                          <TextBlock
+                              Classes="guildMemberName"
+                              Foreground="{Binding ItemQualityColor}"
+                              Text="{Binding ItemName}"
+                              TextWrapping="Wrap" />
+                        </StackPanel>
+                      </Grid>
+
+                      <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="3">
+                        <TextBlock Classes="guildCell" Text="{Binding CurrentText}" TextWrapping="Wrap" />
+                        <TextBlock
+                            Classes="guildMemberName"
+                            Foreground="#7FD4FF"
+                            IsVisible="{Binding HasSuggestion}"
+                            Text="{Binding SuggestedText}"
+                            TextWrapping="Wrap" />
+                      </StackPanel>
+
+                      <Ellipse
+                          Grid.Column="2"
+                          Width="10"
+                          Height="10"
+                          VerticalAlignment="Center"
+                          Fill="{Binding StatusBrush}"
+                          ToolTip.Tip="{Binding StatusToolTip}" />
+                    </Grid>
+                  </Border>
+              </DataTemplate>
+            </ListBox.ItemTemplate>
+          </ListBox>
+
+        </Grid>
+
+      </Border>
+
+
+
+      <Border Grid.Column="1" Classes="guildPanel">
+
+        <ScrollViewer>
+
+          <StackPanel Margin="16" Spacing="12">
+
+            <TextBlock Classes="charactersSectionLabel" Text="ПРЕСЕТ" />
+
+            <ComboBox
+
+                HorizontalAlignment="Stretch"
+
+                ItemsSource="{Binding PresetOptions}"
+
+                SelectedItem="{Binding SelectedPreset}">
+
+              <ComboBox.ItemTemplate>
+
+                <DataTemplate x:DataType="reforge:ReforgePresetOption">
+
+                  <TextBlock Text="{Binding DisplayName}" />
+
+                </DataTemplate>
+
+              </ComboBox.ItemTemplate>
+
+            </ComboBox>
+
+            <TextBox
+                PlaceholderText="Имя пресета"
+                Text="{Binding PresetEditorName, Mode=TwoWay}" />
+
+            <Grid ColumnDefinitions="*,*" RowDefinitions="Auto,Auto" ColumnSpacing="8" RowSpacing="8">
+              <Button
+                  Grid.Row="0"
+                  Grid.Column="0"
+                  Classes="outline"
+                  Command="{Binding SavePresetCommand}"
+                  Content="Сохранить"
+                  IsEnabled="{Binding CanSavePreset}" />
+              <Button
+                  Grid.Row="0"
+                  Grid.Column="1"
+                  Classes="outline"
+                  Command="{Binding SavePresetAsCommand}"
+                  Content="Сохранить как"
+                  IsEnabled="{Binding CanSavePresetAs}" />
+              <Button
+                  Grid.Row="1"
+                  Grid.Column="0"
+                  Classes="outline"
+                  Command="{Binding DeletePresetCommand}"
+                  Content="Удалить"
+                  IsEnabled="{Binding CanDeletePreset}" />
+              <Button
+                  Grid.Row="1"
+                  Grid.Column="1"
+                  Classes="outline"
+                  Command="{Binding ResetPresetCommand}"
+                  Content="Сбросить"
+                  IsEnabled="{Binding CanResetPreset}" />
+            </Grid>
+
+
+
+            <TextBlock Classes="charactersSectionLabel" Text="ПРИОРИТЕТ" />
+
+            <TextBlock
+
+                Classes="guildMeta"
+
+                Text="Сверху — важнее. Капы учитываются при расчёте."
+
+                TextWrapping="Wrap" />
+
+
+
+            <ItemsControl ItemsSource="{Binding PriorityRows}">
+              <ItemsControl.ItemTemplate>
+                <DataTemplate x:DataType="vm:ReforgePriorityRowViewModel">
+                  <Border
+                      Margin="0,0,0,8"
+                      Padding="10"
+                      Background="#12FFFFFF"
+                      CornerRadius="6">
+                    <Grid
+                        ColumnDefinitions="22,*,32"
+                        RowDefinitions="Auto,Auto"
+                        ColumnSpacing="8"
+                        RowSpacing="6">
+                      <TextBlock
+                          Grid.Row="0"
+                          Grid.Column="0"
+                          VerticalAlignment="Center"
+                          Classes="guildMeta"
+                          Text="{Binding Rank}" />
+                      <ComboBox
+                          Grid.Row="0"
+                          Grid.Column="1"
+                          HorizontalAlignment="Stretch"
+                          ItemsSource="{Binding StatOptions}"
+                          SelectedItem="{Binding SelectedStat}">
+                        <ComboBox.ItemTemplate>
+                          <DataTemplate x:DataType="reforge:ReforgeStatOption">
+                            <TextBlock Text="{Binding Name}" />
+                          </DataTemplate>
+                        </ComboBox.ItemTemplate>
+                      </ComboBox>
+
+                      <StackPanel Grid.Row="1" Grid.Column="1" Spacing="6">
+                        <ComboBox
+                            HorizontalAlignment="Stretch"
+                            ItemsSource="{x:Static vm:ReforgePriorityRowViewModel.CapOptions}"
+                            SelectedItem="{Binding SelectedCapMode}">
+                          <ComboBox.ItemTemplate>
+                            <DataTemplate x:DataType="reforge:ReforgeCapOption">
+                              <TextBlock Text="{Binding Name}" />
+                            </DataTemplate>
+                          </ComboBox.ItemTemplate>
+                        </ComboBox>
+                        <TextBox
+                            HorizontalAlignment="Stretch"
+                            PlaceholderText="Рейтинг капа"
+                            IsVisible="{Binding ShowCapValue}"
+                            IsReadOnly="{Binding IsCapValueReadOnly}"
+                            Classes.reforgeCapReadOnly="{Binding IsCapValueReadOnly}"
+                            Text="{Binding CapValueText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
+                        <TextBlock
+                            Classes="guildMeta"
+                            IsVisible="{Binding IsCapValueReadOnly}"
+                            Text="{Binding CapPresetLabel}" />
+                        <TextBlock
+                            Classes="guildMeta"
+                            IsVisible="{Binding ShowCombinedHitHint}"
+                            Text="{Binding CombinedHitHint}" />
+                      </StackPanel>
+
+                      <StackPanel
+                          Grid.Row="0"
+                          Grid.RowSpan="2"
+                          Grid.Column="2"
+                          VerticalAlignment="Top"
+                          Spacing="4">
+                        <Button
+                            Classes="outline reforgeIconButton"
+                            Command="{Binding $parent[ItemsControl].DataContext.MovePriorityUpCommand}"
+                            CommandParameter="{Binding}"
+                            ToolTip.Tip="Выше">
+                          <Path Classes="reforgeIconPath" Data="M6,2 L10,8 L2,8 Z" />
+                        </Button>
+                        <Button
+                            Classes="outline reforgeIconButton"
+                            Command="{Binding $parent[ItemsControl].DataContext.MovePriorityDownCommand}"
+                            CommandParameter="{Binding}"
+                            ToolTip.Tip="Ниже">
+                          <Path Classes="reforgeIconPath" Data="M2,4 L10,4 L6,10 Z" />
+                        </Button>
+                        <Button
+                            Classes="outline reforgeIconButton"
+                            Command="{Binding $parent[ItemsControl].DataContext.RemovePriorityCommand}"
+                            CommandParameter="{Binding}"
+                            ToolTip.Tip="Удалить">
+                          <Path
+                              Classes="reforgeIconPath"
+                              Data="M2,2 L10,10 M10,2 L2,10"
+                              Stroke="#CAD3E0"
+                              StrokeThickness="1.4" />
+                        </Button>
+                      </StackPanel>
+                    </Grid>
+                  </Border>
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+
+
+
+            <Button
+
+                Classes="outline"
+
+                Command="{Binding AddPriorityCommand}"
+
+                Content="+ Добавить стат"
+
+                HorizontalAlignment="Stretch" />
+
+
+
+            <Button Classes="searchButton" Command="{Binding ComputeCommand}" Content="Рассчитать" />
+
+
+
+            <TextBlock Classes="charactersSectionLabel" Text="ИТОГ" />
+
+            <TextBlock Classes="guildMeta" Text="{Binding SummaryText}" TextWrapping="Wrap" />
+
+            <TextBlock Classes="guildMeta" Text="{Binding ScoreDeltaText}" />
+
+            <TextBlock Classes="guildMeta" Text="{Binding StatusText}" TextWrapping="Wrap" />
+
+            <Border Height="1" Background="#25FFFFFF" />
+
+            <TextBlock Classes="guildMeta" Text="{Binding HintText}" TextWrapping="Wrap" />
+
+          </StackPanel>
+
+        </ScrollViewer>
+
+      </Border>
+
+    </Grid>
+
+  </Grid>
+
+</Window>
+

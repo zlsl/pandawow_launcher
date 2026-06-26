@@ -1,0 +1,11 @@
+bin/
+obj/
+.idea/
+.vs/
+.vscode/
+*.user
+*.suo
+publish/
+artifacts/
+.cache/
+.dotnet/

@@ -1,0 +1,149 @@
+<Window
+    x:Class="PandaWOW.Launcher.Views.QuestDetailsWindow"
+    x:DataType="vm:QuestDetailsViewModel"
+    xmlns="https://github.com/avaloniaui"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:net="using:PandaWOW.Launcher.Networking"
+    xmlns:vm="using:PandaWOW.Launcher.ViewModels"
+    Title="{Binding Title}"
+    Icon="avares://PandaWOW.Launcher/Assets/app.ico"
+    Width="900"
+    Height="720"
+    MinWidth="680"
+    MinHeight="520"
+    Background="#0B0F17"
+    WindowStartupLocation="CenterOwner">
+  <Grid RowDefinitions="82,*">
+    <Border Classes="questDetailHeader">
+      <Grid Margin="26,0" ColumnDefinitions="*,Auto">
+        <StackPanel VerticalAlignment="Center" Spacing="4">
+          <TextBlock Classes="questDetailTitle" Text="{Binding Title}" TextWrapping="Wrap" />
+          <TextBlock Classes="questDetailSource" Text="{Binding SourceText}" />
+        </StackPanel>
+        <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="8" IsVisible="{Binding IsLoading}">
+          <ProgressBar Width="180" Height="4" IsIndeterminate="True" />
+          <TextBlock Classes="questDetailSource" Text="{Binding StatusText}" />
+        </StackPanel>
+      </Grid>
+    </Border>
+
+    <TabControl Grid.Row="1" Classes="questDetailTabs">
+      <TabItem Header="Описание">
+        <ScrollViewer>
+          <StackPanel Margin="28,22,28,36" Spacing="20">
+            <TextBlock Classes="questDetailText" Text="{Binding Text}" TextWrapping="Wrap" />
+            <ItemsControl ItemsSource="{Binding Images}">
+              <ItemsControl.ItemTemplate>
+                <DataTemplate x:DataType="vm:QuestImageViewModel">
+                  <Border Classes="questImage" Margin="0,0,0,12" ClipToBounds="True">
+                    <Image MaxHeight="520" Source="{Binding Image}" Stretch="Uniform" />
+                  </Border>
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+          </StackPanel>
+        </ScrollViewer>
+      </TabItem>
+
+      <TabItem Header="Карта">
+        <ScrollViewer>
+          <StackPanel Margin="28,22" Spacing="12">
+            <TextBlock Classes="questMapZone" Text="{Binding Map.Zone}" />
+            <Border Classes="questMapCanvas">
+              <Grid>
+                <Image
+                    Width="520"
+                    Height="360"
+                    Source="{Binding Map.Image}"
+                    Stretch="Fill" />
+                <ItemsControl Classes="questMapMarkers" ItemsSource="{Binding Map.Points}">
+                  <ItemsControl.Styles>
+                    <Style
+                        Selector="ContentPresenter"
+                        x:DataType="vm:WowheadQuestMapPointViewModel">
+                      <Setter Property="Canvas.Left" Value="{CompiledBinding Left}" />
+                      <Setter Property="Canvas.Top" Value="{CompiledBinding Top}" />
+                    </Style>
+                  </ItemsControl.Styles>
+                  <ItemsControl.ItemsPanel>
+                    <ItemsPanelTemplate>
+                      <Canvas Width="520" Height="360" />
+                    </ItemsPanelTemplate>
+                  </ItemsControl.ItemsPanel>
+                  <ItemsControl.ItemTemplate>
+                    <DataTemplate x:DataType="vm:WowheadQuestMapPointViewModel">
+                      <Border
+                          Classes="questMapMarker"
+                          Background="{Binding Color}"
+                          ToolTip.Tip="{Binding Name}">
+                        <TextBlock
+                            Classes="questMapMarkerNumber"
+                            Text="{Binding NumberText}" />
+                      </Border>
+                    </DataTemplate>
+                  </ItemsControl.ItemTemplate>
+                </ItemsControl>
+              </Grid>
+            </Border>
+            <ItemsControl ItemsSource="{Binding Map.Points}">
+              <ItemsControl.ItemTemplate>
+                <DataTemplate x:DataType="vm:WowheadQuestMapPointViewModel">
+                  <Border Classes="questMapPoint" Margin="0,0,0,8">
+                    <Grid ColumnDefinitions="28,Auto,*,Auto" ColumnSpacing="12">
+                      <Border
+                          Width="24"
+                          Height="24"
+                          CornerRadius="12"
+                          Background="{Binding Color}">
+                        <TextBlock
+                            Classes="questMapMarkerNumber"
+                            Text="{Binding NumberText}" />
+                      </Border>
+                      <TextBlock Grid.Column="1" Classes="questMapKind" Text="{Binding Kind}" />
+                      <TextBlock Grid.Column="2" Classes="dataName" Text="{Binding Name}" />
+                      <TextBlock Grid.Column="3" Classes="questCoordinates" Text="{Binding Coordinates}" />
+                    </Grid>
+                  </Border>
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+          </StackPanel>
+        </ScrollViewer>
+      </TabItem>
+
+      <TabItem Header="Цепочка">
+        <ScrollViewer>
+          <ItemsControl Margin="28,22" ItemsSource="{Binding RelatedQuests}">
+            <ItemsControl.ItemTemplate>
+              <DataTemplate x:DataType="vm:RelatedQuestViewModel">
+                <Button Classes="questRelatedRow" Command="{Binding OpenCommand}">
+                  <Grid ColumnDefinitions="*,Auto">
+                    <TextBlock Classes="dataName" Text="{Binding Name}" />
+                    <TextBlock Grid.Column="1" Classes="dataMeta" Text="{Binding IdText}" />
+                  </Grid>
+                </Button>
+              </DataTemplate>
+            </ItemsControl.ItemTemplate>
+          </ItemsControl>
+        </ScrollViewer>
+      </TabItem>
+
+      <TabItem Header="Комментарии">
+        <ScrollViewer>
+          <ItemsControl Margin="28,22" ItemsSource="{Binding Comments}">
+            <ItemsControl.ItemTemplate>
+              <DataTemplate x:DataType="net:WowheadQuestComment">
+                <Border Classes="questComment" Margin="0,0,0,12">
+                  <StackPanel Spacing="8">
+                    <TextBlock Classes="questCommentAuthor" Text="{Binding Author}" />
+                    <TextBlock Classes="questCommentText" Text="{Binding Text}" TextWrapping="Wrap" />
+                  </StackPanel>
+                </Border>
+              </DataTemplate>
+            </ItemsControl.ItemTemplate>
+          </ItemsControl>
+        </ScrollViewer>
+      </TabItem>
+    </TabControl>
+  </Grid>
+</Window>

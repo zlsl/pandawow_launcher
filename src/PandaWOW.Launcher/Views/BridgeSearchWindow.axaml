@@ -1,0 +1,71 @@
+<Window
+    x:Class="PandaWOW.Launcher.Views.BridgeSearchWindow"
+    x:DataType="vm:BridgeSearchWindowViewModel"
+    xmlns="https://github.com/avaloniaui"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:vm="using:PandaWOW.Launcher.ViewModels"
+    Title="{Binding Title}"
+    Width="980"
+    Height="720"
+    MinWidth="760"
+    MinHeight="520"
+    Background="#0B0F17"
+    WindowStartupLocation="CenterOwner">
+  <Grid RowDefinitions="82,*">
+    <Border Classes="guildHeader">
+      <Grid Margin="26,0" ColumnDefinitions="*,Auto">
+        <StackPanel VerticalAlignment="Center" Spacing="4">
+          <TextBlock Classes="guildTitle" Text="{Binding Title}" />
+          <TextBlock Classes="guildMeta" Text="{Binding StatusText}" />
+        </StackPanel>
+        <ProgressBar
+            Grid.Column="1"
+            Width="220"
+            Height="4"
+            IsIndeterminate="True"
+            IsVisible="{Binding IsLoading}" />
+      </Grid>
+    </Border>
+    <TabControl Grid.Row="1" Classes="characterTabs">
+      <TabItem Header="Предметы">
+        <ScrollViewer>
+          <ItemsControl Margin="24" ItemsSource="{Binding Items}">
+            <ItemsControl.ItemTemplate>
+              <DataTemplate x:DataType="vm:SearchItemViewModel">
+                <Border Classes="searchResultRow">
+                  <Grid ColumnDefinitions="52,*,Auto" ColumnSpacing="14">
+                    <Border Classes="searchItemIcon">
+                      <Image Source="{Binding Icon}" Stretch="UniformToFill" />
+                    </Border>
+                    <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="4">
+                      <TextBlock Classes="guildMemberName" Text="{Binding Name}" />
+                      <TextBlock Classes="guildMeta" Text="{Binding Location}" />
+                      <TextBlock Classes="guildMeta" Text="{Binding Position}" />
+                    </StackPanel>
+                    <TextBlock Grid.Column="2" Classes="searchQuantity" Text="{Binding QuantityText}" />
+                  </Grid>
+                </Border>
+              </DataTemplate>
+            </ItemsControl.ItemTemplate>
+          </ItemsControl>
+        </ScrollViewer>
+      </TabItem>
+      <TabItem Header="Персонажи">
+        <ScrollViewer>
+          <ItemsControl Margin="24" ItemsSource="{Binding Characters}">
+            <ItemsControl.ItemTemplate>
+              <DataTemplate x:DataType="vm:SearchCharacterViewModel">
+                <Button Classes="searchCharacterRow" Command="{Binding OpenCommand}">
+                  <StackPanel Spacing="4">
+                    <TextBlock Classes="guildMemberName" Text="{Binding Name}" />
+                    <TextBlock Classes="guildMeta" Text="{Binding Details}" />
+                  </StackPanel>
+                </Button>
+              </DataTemplate>
+            </ItemsControl.ItemTemplate>
+          </ItemsControl>
+        </ScrollViewer>
+      </TabItem>
+    </TabControl>
+  </Grid>
+</Window>

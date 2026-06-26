@@ -1,0 +1,2053 @@
+local ADDON_NAME = ...
+local SCHEMA_VERSION = 1
+local SAVE_DELAY = 1.0
+local SCAN_FRAME_BUDGET_MS = 1.5
+local frame = CreateFrame("Frame")
+local dirty = false
+local elapsed = 0
+local bankOpen = false
+local lastBank = nil
+local lastBankCapturedAt = nil
+local guildBankOpen = false
+local guildBankQueryTab = nil
+local guildBankQueryLogTab = nil
+local guildBankQueryElapsed = 0
+local guildBankCaptureDelay = nil
+local lastGuildBank = nil
+local lastGuildBankCapturedAt = nil
+local guildBankScanStartedThisSession = false
+local guildBankScannedThisSession = false
+local lastGuild = nil
+local lastInventory = nil
+local lastFriends = nil
+local lastIgnores = nil
+local lastTotalTimePlayed = nil
+local lastLevelTimePlayed = nil
+local friendsResponsePending = false
+local guildRosterResponsePending = false
+local guildEventResponsePending = false
+local guildRefreshDelay = nil
+local guildScanTask = nil
+local personalBankScanDelay = nil
+local personalBankScanTask = nil
+local guildBankScanTask = nil
+local lastQuests = nil
+local lastReputations = nil
+local lastCalendarEvents = nil
+local lastCalendarCapturedAt = nil
+local calendarRescanDelay = nil
+local pvpEvents = {}
+local pvpFirstAttacks = {}
+local pvpLastAttacker = nil
+local pvpDeathRecorded = false
+local pvpEventSequence = 0
+local pvpSessionId = tostring(time()) .. "-" .. tostring(math.floor((GetTime() or 0) * 1000))
+local sessionInitialized = false
+local suppressQuestEventsUntil = 0
+local itemTooltip = CreateFrame("GameTooltip", "PandaWOWBridgeItemTooltip", UIParent, "GameTooltipTemplate")
+itemTooltip:SetOwner(UIParent, "ANCHOR_NONE")
+
+local function ProfileMilliseconds()
+    if debugprofilestop then return debugprofilestop() end
+    return (GetTime and GetTime() or 0) * 1000
+end
+
+-- MoP item link upgrade ID -> current rank, maximum rank, ilvl increase.
+-- GetItemInfo returns the base item level and does not include this increase.
+local itemUpgrades = {
+    [1] = { 1, 1, 8 },
+    [373] = { 1, 3, 4 }, [374] = { 2, 3, 8 },
+    [375] = { 1, 3, 4 }, [376] = { 2, 3, 4 }, [377] = { 3, 3, 4 },
+    [378] = { 0, 0, 7 },
+    [379] = { 1, 2, 4 }, [380] = { 2, 2, 4 },
+    [445] = { 0, 2, 0 }, [446] = { 1, 2, 4 }, [447] = { 2, 2, 8 },
+    [451] = { 0, 1, 0 }, [452] = { 1, 1, 8 },
+    [453] = { 0, 2, 0 }, [454] = { 1, 2, 4 }, [455] = { 2, 2, 8 },
+    [456] = { 0, 1, 0 }, [457] = { 1, 1, 8 },
+    [458] = { 0, 4, 0 }, [459] = { 1, 4, 4 }, [460] = { 2, 4, 8 },
+    [461] = { 3, 4, 12 }, [462] = { 4, 4, 16 },
+    [465] = { 0, 2, 0 }, [466] = { 1, 2, 4 }, [467] = { 2, 2, 8 },
+    [468] = { 0, 4, 0 }, [469] = { 1, 4, 4 }, [470] = { 2, 4, 8 },
+    [471] = { 3, 4, 12 }, [472] = { 4, 4, 16 },
+    [491] = { 0, 4, 0 }, [492] = { 1, 4, 4 }, [493] = { 2, 4, 8 },
+    [494] = { 0, 6, 0 }, [495] = { 1, 6, 4 }, [496] = { 2, 6, 8 },
+    [497] = { 3, 6, 12 }, [498] = { 4, 6, 16 },
+    [503] = { 3, 3, 1 }, [504] = { 3, 4, 12 }, [505] = { 4, 4, 16 },
+    [506] = { 5, 6, 20 }, [507] = { 6, 6, 24 },
+    [529] = { 0, 2, 0 }, [530] = { 1, 2, 5 }, [531] = { 2, 2, 10 },
+    [535] = { 1, 3, 15 }, [536] = { 2, 3, 30 },
+    [537] = { 3, 3, 45 }, [538] = { 0, 3, 0 }
+}
+
+local function JsonEscape(value)
+    return value:gsub('[%z\1-\31\\"]', function(char)
+        local escapes = {
+            ['"'] = '\\"', ['\\'] = '\\\\', ['\b'] = '\\b',
+            ['\f'] = '\\f', ['\n'] = '\\n', ['\r'] = '\\r', ['\t'] = '\\t'
+        }
+        return escapes[char] or string.format("\\u%04x", char:byte())
+    end)
+end
+
+local function IsArray(value)
+    local count = 0
+    local maximum = 0
+    for key in pairs(value) do
+        if type(key) ~= "number" or key < 1 or key % 1 ~= 0 then
+            return false, 0
+        end
+        count = count + 1
+        if key > maximum then maximum = key end
+    end
+    return maximum == count, maximum
+end
+
+local function EncodeJson(value, seen)
+    local valueType = type(value)
+    if valueType == "nil" then return "null" end
+    if valueType == "boolean" then return value and "true" or "false" end
+    if valueType == "number" then
+        if value ~= value or value == math.huge or value == -math.huge then
+            return "null"
+        end
+        return tostring(value)
+    end
+    if valueType == "string" then return '"' .. JsonEscape(value) .. '"' end
+    if valueType ~= "table" then return "null" end
+
+    seen = seen or {}
+    if seen[value] then return "null" end
+    seen[value] = true
+
+    local array, length = IsArray(value)
+    local parts = {}
+    if array then
+        for index = 1, length do
+            parts[#parts + 1] = EncodeJson(value[index], seen)
+        end
+        seen[value] = nil
+        return "[" .. table.concat(parts, ",") .. "]"
+    end
+
+    local keys = {}
+    for key in pairs(value) do
+        if type(key) == "string" then keys[#keys + 1] = key end
+    end
+    table.sort(keys)
+    for _, key in ipairs(keys) do
+        parts[#parts + 1] = EncodeJson(key, seen) .. ":" .. EncodeJson(value[key], seen)
+    end
+    seen[value] = nil
+    return "{" .. table.concat(parts, ",") .. "}"
+end
+
+local function SkipJsonWhitespace(text, index)
+    while index <= #text do
+        local char = text:sub(index, index)
+        if char ~= " " and char ~= "\t" and char ~= "\n" and char ~= "\r" then
+            break
+        end
+        index = index + 1
+    end
+    return index
+end
+
+local function Utf8FromCodePoint(code)
+    if not code or code < 0 then return "" end
+    if code < 0x80 then return string.char(code) end
+    if code < 0x800 then
+        return string.char(
+            0xC0 + math.floor(code / 0x40),
+            0x80 + (code % 0x40))
+    end
+    if code < 0x10000 then
+        return string.char(
+            0xE0 + math.floor(code / 0x1000),
+            0x80 + math.floor(code / 0x40) % 0x40,
+            0x80 + (code % 0x40))
+    end
+    return "?"
+end
+
+local function DecodeJsonString(text, index)
+    index = index + 1
+    local parts = {}
+    while index <= #text do
+        local char = text:sub(index, index)
+        if char == '"' then return table.concat(parts), index + 1 end
+        if char == "\\" then
+            index = index + 1
+            if index > #text then break end
+            local escaped = text:sub(index, index)
+            if escaped == "u" then
+                local hex = text:sub(index + 1, index + 4)
+                if #hex == 4 and hex:match("^[0-9a-fA-F]+$") then
+                    index = index + 4
+                    parts[#parts + 1] = Utf8FromCodePoint(tonumber(hex, 16))
+                else
+                    parts[#parts + 1] = "u"
+                end
+            else
+                local map = {
+                    n = "\n", r = "\r", t = "\t", b = "\b", f = "\f",
+                    ['"'] = '"', ['\\'] = "\\"
+                }
+                parts[#parts + 1] = map[escaped] or escaped
+            end
+        else
+            parts[#parts + 1] = char
+        end
+        index = index + 1
+    end
+    return nil, index
+end
+
+local function DecodeJsonNumber(text, index)
+    local start = index
+    while index <= #text and text:sub(index, index):match("[%d%+%-%.eE]") do
+        index = index + 1
+    end
+    return tonumber(text:sub(start, index - 1)), index
+end
+
+local DecodeJsonValue
+DecodeJsonValue = function(text, index)
+    index = SkipJsonWhitespace(text, index)
+    if index > #text then return nil, index end
+    local char = text:sub(index, index)
+    if char == '"' then return DecodeJsonString(text, index) end
+    if char == "{" then
+        local object = {}
+        index = SkipJsonWhitespace(text, index + 1)
+        if text:sub(index, index) == "}" then return object, index + 1 end
+        while index <= #text do
+            local key
+            key, index = DecodeJsonString(text, index)
+            if key == nil then return nil, index end
+            index = SkipJsonWhitespace(text, index)
+            if text:sub(index, index) ~= ":" then return nil, index end
+            local value
+            value, index = DecodeJsonValue(text, index + 1)
+            object[key] = value
+            index = SkipJsonWhitespace(text, index)
+            local separator = text:sub(index, index)
+            if separator == "}" then return object, index + 1 end
+            if separator ~= "," then return nil, index end
+            index = SkipJsonWhitespace(text, index + 1)
+        end
+        return nil, index
+    end
+    if char == "[" then
+        local array = {}
+        index = SkipJsonWhitespace(text, index + 1)
+        if text:sub(index, index) == "]" then return array, index + 1 end
+        while index <= #text do
+            local value
+            value, index = DecodeJsonValue(text, index)
+            array[#array + 1] = value
+            index = SkipJsonWhitespace(text, index)
+            local separator = text:sub(index, index)
+            if separator == "]" then return array, index + 1 end
+            if separator ~= "," then return nil, index end
+            index = index + 1
+        end
+        return nil, index
+    end
+    if text:sub(index, index + 3) == "true" then return true, index + 4 end
+    if text:sub(index, index + 4) == "false" then return false, index + 5 end
+    if text:sub(index, index + 3) == "null" then return nil, index + 4 end
+    return DecodeJsonNumber(text, index)
+end
+
+local function DecodeJson(text)
+    if type(text) ~= "string" or text == "" then return nil end
+    return DecodeJsonValue(text, 1)
+end
+
+local function SplitItemString(value)
+    local result = {}
+    if not value then return result end
+    local start = 1
+    while true do
+        local separator = value:find(":", start, true)
+        if not separator then
+            result[#result + 1] = value:sub(start)
+            break
+        end
+        result[#result + 1] = value:sub(start, separator - 1)
+        start = separator + 1
+    end
+    return result
+end
+
+local function ScanItemTooltip(link)
+    local lines = {}
+    itemTooltip:ClearLines()
+    local success = pcall(itemTooltip.SetHyperlink, itemTooltip, link)
+    if not success then
+        itemTooltip:Hide()
+        return lines
+    end
+    itemTooltip:Show()
+    for index = 1, itemTooltip:NumLines() do
+        local left = _G[itemTooltip:GetName() .. "TextLeft" .. index]
+        local right = _G[itemTooltip:GetName() .. "TextRight" .. index]
+        local leftText = left and left:GetText()
+        local rightText = right and right:GetText()
+        if leftText and leftText ~= "" then lines[#lines + 1] = leftText end
+        if rightText and rightText ~= "" then lines[#lines + 1] = rightText end
+    end
+    itemTooltip:Hide()
+    return lines
+end
+
+local function TooltipDifference(source, baseline)
+    local counts = {}
+    for _, line in ipairs(baseline or {}) do
+        counts[line] = (counts[line] or 0) + 1
+    end
+    local result = {}
+    for _, line in ipairs(source or {}) do
+        if (counts[line] or 0) > 0 then
+            counts[line] = counts[line] - 1
+        else
+            result[#result + 1] = line
+        end
+    end
+    return result
+end
+
+local function TooltipWithoutFields(fields, indexes)
+    local copy = {}
+    for index, value in ipairs(fields) do copy[index] = value end
+    for _, index in ipairs(indexes) do copy[index] = "0" end
+    return ScanItemTooltip(table.concat(copy, ":"))
+end
+
+local function ScanGemNames(link)
+    local result = {}
+    if not GetItemGem then return result end
+    for index = 1, 4 do
+        local name, gemLink = GetItemGem(link, index)
+        if name or gemLink then
+            result[#result + 1] = {
+                socket = index,
+                name = name,
+                link = gemLink
+            }
+        end
+    end
+    return result
+end
+
+local ITEM_STAT_KEYS = {
+    "ITEM_MOD_SPIRIT_SHORT",
+    "ITEM_MOD_DODGE_RATING_SHORT",
+    "ITEM_MOD_PARRY_RATING_SHORT",
+    "ITEM_MOD_HIT_RATING_SHORT",
+    "ITEM_MOD_CRIT_RATING_SHORT",
+    "ITEM_MOD_HASTE_RATING_SHORT",
+    "ITEM_MOD_EXPERTISE_RATING_SHORT",
+    "ITEM_MOD_MASTERY_RATING_SHORT",
+}
+
+local function ScanItemStats(link)
+    local result = { 0, 0, 0, 0, 0, 0, 0, 0 }
+    if not link or not GetItemStats then return result end
+    local stats = GetItemStats(link)
+    if type(stats) ~= "table" then return result end
+    for index, key in ipairs(ITEM_STAT_KEYS) do
+        result[index] = tonumber(stats[key]) or 0
+    end
+    return result
+end
+
+local function ScanUpgradeLevel(lines)
+    for _, line in ipairs(lines or {}) do
+        local current, maximum = line:match("(%d+)%s*/%s*(%d+)")
+        current, maximum = tonumber(current), tonumber(maximum)
+        -- Item upgrades in MoP use a small rank such as 1/2 or 4/4.
+        -- This excludes durability values such as 100/100.
+        if current and maximum and maximum > 0 and maximum <= 8 and current <= maximum then
+            return current, maximum
+        end
+    end
+    return 0, 0
+end
+
+local function ItemRecord(link, count, bag, slot, includeTooltip, equipSlot)
+    if not link then return nil end
+    if includeTooltip == nil then includeTooltip = true end
+    local itemString = link:match("|H(item:[^|]+)|h") or link:match("^(item:.+)$")
+    local fields = SplitItemString(itemString)
+    local name, _, quality, itemLevel, requiredLevel, itemType, itemSubType,
+        stackCount, equipLocation, texture, vendorPrice = GetItemInfo(link)
+    local enchantId = tonumber(fields[3]) or 0
+    local reforgeId = tonumber(fields[11]) or 0
+    local upgradeId = tonumber(fields[12]) or 0
+    local tooltipLines = includeTooltip and ScanItemTooltip(link) or {}
+    local upgrade = itemUpgrades[upgradeId]
+    local upgradeLevel = upgrade and upgrade[1] or 0
+    local maxUpgradeLevel = upgrade and upgrade[2] or 0
+    local itemLevelIncrease = upgrade and upgrade[3] or 0
+    if not upgrade and includeTooltip then
+        upgradeLevel, maxUpgradeLevel = ScanUpgradeLevel(tooltipLines)
+        itemLevelIncrease = upgradeLevel * 4
+    end
+    local enchantLines = includeTooltip and enchantId > 0
+        and TooltipDifference(tooltipLines, TooltipWithoutFields(fields, { 3 }))
+        or {}
+    local reforgeLines = includeTooltip and reforgeId > 0
+        and TooltipDifference(tooltipLines, TooltipWithoutFields(fields, { 11 }))
+        or {}
+    local upgradeLines = includeTooltip and upgradeId > 0
+        and TooltipDifference(tooltipLines, TooltipWithoutFields(fields, { 12 }))
+        or {}
+    local itemId = tonumber(fields[2]) or 0
+    if (not texture or texture == "") and itemId > 0 then
+        if GetItemIcon then
+            texture = GetItemIcon(itemId)
+        end
+        if (not texture or texture == "") and GetItemInfo then
+            local infoTexture = select(10, GetItemInfo(itemId))
+            if infoTexture and infoTexture ~= "" then
+                texture = infoTexture
+            end
+        end
+    end
+    return {
+        bag = bag,
+        slot = slot,
+        equipSlot = equipSlot,
+        itemStats = ScanItemStats(link),
+        itemId = itemId,
+        enchantId = enchantId,
+        gemIds = {
+            tonumber(fields[4]) or 0, tonumber(fields[5]) or 0,
+            tonumber(fields[6]) or 0, tonumber(fields[7]) or 0
+        },
+        suffixId = tonumber(fields[8]) or 0,
+        uniqueId = fields[9],
+        linkLevel = tonumber(fields[10]) or 0,
+        reforgeId = reforgeId,
+        upgradeId = upgradeId,
+        upgradeLevel = upgradeLevel,
+        maxUpgradeLevel = maxUpgradeLevel,
+        itemLevelIncrease = itemLevelIncrease,
+        baseItemLevel = itemLevel,
+        gemNames = ScanGemNames(link),
+        tooltipLines = tooltipLines,
+        enchantLines = enchantLines,
+        reforgeLines = reforgeLines,
+        upgradeLines = upgradeLines,
+        link = link,
+        name = name,
+        quality = quality,
+        itemLevel = itemLevel and (itemLevel + itemLevelIncrease) or nil,
+        requiredLevel = requiredLevel,
+        itemType = itemType,
+        itemSubType = itemSubType,
+        stackCount = stackCount,
+        equipLocation = equipLocation,
+        texture = texture,
+        vendorPrice = vendorPrice,
+        count = count or 1
+    }
+end
+
+local function ScanEquipment()
+    local result = {}
+    for slot = 1, 19 do
+        local link = GetInventoryItemLink("player", slot)
+        local item = ItemRecord(link, 1, nil, slot, true, slot)
+        if item then
+            local current, maximum = GetInventoryItemDurability(slot)
+            item.durability = current
+            item.maxDurability = maximum
+            result[#result + 1] = item
+        end
+    end
+    return result
+end
+
+local function ScanContainers(firstBag, lastBag)
+    local result = {}
+    for bag = firstBag, lastBag do
+        local slots = GetContainerNumSlots(bag) or 0
+        for slot = 1, slots do
+            local _, count, _, _, _, _, link = GetContainerItemInfo(bag, slot)
+            link = link or GetContainerItemLink(bag, slot)
+            local item = ItemRecord(link, count, bag, slot)
+            if item then result[#result + 1] = item end
+        end
+    end
+    return result
+end
+
+local function ScanTalents()
+    local result = {}
+    local group = GetActiveSpecGroup and GetActiveSpecGroup() or 1
+    -- MoP 5.4.8 uses talent index 1..18:
+    -- GetTalentInfo(talentIndex, isInspect, inspectUnit, talentGroup).
+    for talentIndex = 1, 18 do
+        local values = { pcall(
+            GetTalentInfo,
+            talentIndex,
+            false,
+            nil,
+            group
+        ) }
+        local name, texture, selected, available, spellId, unknown,
+            tier, column
+        if values[1] then
+            name, texture, selected, available, spellId, unknown,
+                tier, column = unpack(values, 2)
+        end
+        if name or spellId then
+            result[#result + 1] = {
+                index = talentIndex,
+                tier = tonumber(tier) or math.floor((talentIndex - 1) / 3) + 1,
+                column = tonumber(column) or ((talentIndex - 1) % 3) + 1,
+                group = group,
+                name = name,
+                texture = texture,
+                selected = selected == true or selected == 1,
+                available = available == true or available == 1,
+                spellId = spellId,
+                unknown = unknown
+            }
+        end
+    end
+    return result
+end
+
+local function ScanGlyphs()
+    local result = {}
+    local group = GetActiveSpecGroup and GetActiveSpecGroup() or 1
+    for socket = 1, 6 do
+        local enabled, glyphType, tooltipIndex, spellId, icon =
+            GetGlyphSocketInfo(socket, group)
+        local name = spellId and GetSpellInfo(spellId) or nil
+        result[#result + 1] = {
+            socket = socket, group = group, enabled = enabled == true,
+            glyphType = glyphType, tooltipIndex = tooltipIndex,
+            spellId = spellId, name = name, icon = icon
+        }
+    end
+    return result
+end
+
+local function ScanFriends()
+    local result = {}
+    for index = 1, (GetNumFriends() or 0) do
+        local name, level, class, area, connected, status, note =
+            GetFriendInfo(index)
+        if name then
+            result[#result + 1] = {
+                name = name, level = level, class = class, area = area,
+                connected = connected == true, status = status, note = note
+            }
+        end
+    end
+    return result
+end
+
+local function ScanIgnores()
+    local result = {}
+    for index = 1, (GetNumIgnores() or 0) do
+        local name = GetIgnoreName(index)
+        if name then result[#result + 1] = { name = name } end
+    end
+    return result
+end
+
+local function ScanProfessions()
+    local result = {}
+    if not GetProfessions or not GetProfessionInfo then return result end
+    local professionIndexes = { GetProfessions() }
+    for slot, professionIndex in ipairs(professionIndexes) do
+        if professionIndex then
+            local name, icon, skillLevel, maxSkillLevel, numAbilities,
+                spellOffset, skillLine, rankModifier, specializationIndex,
+                specializationOffset = GetProfessionInfo(professionIndex)
+            if name then
+                result[#result + 1] = {
+                    slot = slot,
+                    index = professionIndex,
+                    name = name,
+                    icon = icon,
+                    skillLevel = skillLevel,
+                    maxSkillLevel = maxSkillLevel,
+                    numAbilities = numAbilities,
+                    spellOffset = spellOffset,
+                    skillLine = skillLine,
+                    rankModifier = rankModifier,
+                    specializationIndex = specializationIndex,
+                    specializationOffset = specializationOffset
+                }
+            end
+        end
+    end
+    return result
+end
+
+local function GuildEventKey(eventType, player1, player2, rank, years, months, days, hours)
+    return table.concat({
+        eventType or "",
+        player1 or "",
+        player2 or "",
+        rank or "",
+        tostring(years or 0),
+        tostring(months or 0),
+        tostring(days or 0),
+        tostring(hours or 0)
+    }, "\031")
+end
+
+local function ScanGuildEvents()
+    local result = {}
+    if not GetNumGuildEvents or not GetGuildEventInfo then return result end
+    local count = GetNumGuildEvents() or 0
+    for index = 1, count do
+        local eventType, player1, player2, rank, years, months, days, hours =
+            GetGuildEventInfo(index)
+        if eventType then
+            result[#result + 1] = {
+                eventType = eventType,
+                player1 = player1,
+                player2 = player2,
+                rank = rank,
+                yearsAgo = years,
+                monthsAgo = months,
+                daysAgo = days,
+                hoursAgo = hours,
+                eventKey = GuildEventKey(
+                    eventType, player1, player2, rank,
+                    years, months, days, hours),
+                capturedAt = time()
+            }
+        end
+    end
+    return result
+end
+
+local function BankEventKey(kind, transactionType, playerName, tab, itemLink,
+    count, amountCopper, tab1, tab2, years, months, days, hours)
+    return table.concat({
+        kind or "",
+        transactionType or "",
+        playerName or "",
+        tostring(tab or 0),
+        itemLink or "",
+        tostring(count or 0),
+        tostring(amountCopper or 0),
+        tostring(tab1 or 0),
+        tostring(tab2 or 0),
+        tostring(years or 0),
+        tostring(months or 0),
+        tostring(days or 0),
+        tostring(hours or 0)
+    }, "\031")
+end
+
+local function ScanGuildBankEvents()
+    local result = {}
+    if not GetNumGuildBankTabs then return result end
+    local tabCount = GetNumGuildBankTabs() or 0
+    if GetNumGuildBankTransactions and GetGuildBankTransaction then
+        for tab = 1, tabCount do
+            local txnCount = GetNumGuildBankTransactions(tab) or 0
+            for index = 1, txnCount do
+                local txnType, name, itemLink, itemCount, tab1, tab2,
+                    years, months, days, hours =
+                    GetGuildBankTransaction(tab, index)
+                if txnType then
+                    result[#result + 1] = {
+                        kind = "item",
+                        transactionType = txnType,
+                        playerName = name,
+                        tab = tab,
+                        tab1 = tab1,
+                        tab2 = tab2,
+                        itemLink = itemLink,
+                        count = itemCount,
+                        yearsAgo = years,
+                        monthsAgo = months,
+                        daysAgo = days,
+                        hoursAgo = hours,
+                        eventKey = BankEventKey(
+                            "item", txnType, name, tab, itemLink, itemCount,
+                            nil, tab1, tab2, years, months, days, hours),
+                        capturedAt = time()
+                    }
+                end
+            end
+        end
+    end
+    if GetNumGuildBankMoneyTransactions and GetGuildBankMoneyTransaction then
+        local moneyCount = GetNumGuildBankMoneyTransactions() or 0
+        for index = 1, moneyCount do
+            local txnType, name, amount, years, months, days, hours =
+                GetGuildBankMoneyTransaction(index)
+            if txnType and txnType ~= "depositSummary" then
+                result[#result + 1] = {
+                    kind = "money",
+                    transactionType = txnType,
+                    playerName = name,
+                    amountCopper = amount,
+                    yearsAgo = years,
+                    monthsAgo = months,
+                    daysAgo = days,
+                    hoursAgo = hours,
+                    eventKey = BankEventKey(
+                        "money", txnType, name, nil, nil, nil,
+                        amount, nil, nil, years, months, days, hours),
+                    capturedAt = time()
+                }
+            end
+        end
+    end
+    return result
+end
+
+local function ScanGuild()
+    local guildName, guildRankName, guildRankIndex = GetGuildInfo("player")
+    if not guildName then return nil end
+
+    local ranks = {}
+    if GuildControlGetNumRanks and GuildControlGetRankName then
+        local rankCount = GuildControlGetNumRanks() or 0
+        for index = 1, rankCount do
+            local rankName = GuildControlGetRankName(index)
+            if rankName then
+                local flags = {}
+                if GuildControlGetRankFlags then
+                    flags = { GuildControlGetRankFlags(index) }
+                end
+                ranks[#ranks + 1] = {
+                    index = index - 1,
+                    name = rankName,
+                    flags = flags
+                }
+            end
+        end
+    end
+
+    local members = {}
+    local totalMembers, onlineMembers, onlineAndMobileMembers =
+        GetNumGuildMembers and GetNumGuildMembers() or 0, 0, 0
+    if GetNumGuildMembers then
+        totalMembers, onlineMembers, onlineAndMobileMembers = GetNumGuildMembers()
+    end
+    for index = 1, (totalMembers or 0) do
+        local values = { GetGuildRosterInfo(index) }
+        local name, rank, rankIndex, level, class, zone, note, officerNote,
+            online, status, classToken, achievementPoints, achievementRank,
+            isMobile, canSoR, reputationStanding, guid = unpack(values)
+        if name then
+            local yearsOffline, monthsOffline, daysOffline, hoursOffline
+            if GetGuildRosterLastOnline then
+                yearsOffline, monthsOffline, daysOffline, hoursOffline =
+                    GetGuildRosterLastOnline(index)
+            end
+            members[#members + 1] = {
+                rosterIndex = index,
+                name = name,
+                rank = rank,
+                rankIndex = rankIndex,
+                level = level,
+                class = class,
+                classToken = classToken,
+                zone = zone,
+                note = note,
+                officerNote = officerNote,
+                online = online == true or online == 1,
+                status = status,
+                achievementPoints = achievementPoints,
+                achievementRank = achievementRank,
+                isMobile = isMobile == true or isMobile == 1,
+                canSoR = canSoR == true or canSoR == 1,
+                reputationStanding = reputationStanding,
+                guid = guid,
+                yearsOffline = yearsOffline,
+                monthsOffline = monthsOffline,
+                daysOffline = daysOffline,
+                hoursOffline = hoursOffline
+            }
+        end
+    end
+
+    local currentName = UnitName("player")
+    local currentProfessions = ScanProfessions()
+    for _, member in ipairs(members) do
+        local shortName = member.name and member.name:match("^([^-]+)") or member.name
+        if shortName == currentName then
+            member.professions = currentProfessions
+            break
+        end
+    end
+
+    return {
+        capturedAt = time(),
+        name = guildName,
+        realm = GetRealmName(),
+        playerRank = guildRankName,
+        playerRankIndex = guildRankIndex,
+        motd = GetGuildRosterMOTD and GetGuildRosterMOTD() or nil,
+        info = GetGuildInfoText and GetGuildInfoText() or nil,
+        totalMembers = totalMembers,
+        onlineMembers = onlineMembers,
+        onlineAndMobileMembers = onlineAndMobileMembers,
+        ranks = ranks,
+        members = members,
+        events = ScanGuildEvents()
+    }
+end
+
+local function BeginGuildScan()
+    local guildName, guildRankName, guildRankIndex = GetGuildInfo("player")
+    if not guildName then
+        guildScanTask = nil
+        lastGuild = nil
+        dirty = true
+        return
+    end
+
+    local ranks = {}
+    if GuildControlGetNumRanks and GuildControlGetRankName then
+        local rankCount = GuildControlGetNumRanks() or 0
+        for index = 1, rankCount do
+            local rankName = GuildControlGetRankName(index)
+            if rankName then
+                local flags = {}
+                if GuildControlGetRankFlags then
+                    flags = { GuildControlGetRankFlags(index) }
+                end
+                ranks[#ranks + 1] = {
+                    index = index - 1,
+                    name = rankName,
+                    flags = flags
+                }
+            end
+        end
+    end
+
+    local totalMembers, onlineMembers, onlineAndMobileMembers =
+        GetNumGuildMembers and GetNumGuildMembers() or 0, 0, 0
+    if GetNumGuildMembers then
+        totalMembers, onlineMembers, onlineAndMobileMembers = GetNumGuildMembers()
+    end
+    guildScanTask = {
+        index = 1,
+        total = totalMembers or 0,
+        nextAt = 0,
+        currentName = UnitName("player"),
+        currentProfessions = ScanProfessions(),
+        snapshot = {
+            capturedAt = time(),
+            name = guildName,
+            realm = GetRealmName(),
+            playerRank = guildRankName,
+            playerRankIndex = guildRankIndex,
+            motd = GetGuildRosterMOTD and GetGuildRosterMOTD() or nil,
+            info = GetGuildInfoText and GetGuildInfoText() or nil,
+            totalMembers = totalMembers,
+            onlineMembers = onlineMembers,
+            onlineAndMobileMembers = onlineAndMobileMembers,
+            ranks = ranks,
+            members = {},
+            events = {}
+        }
+    }
+end
+
+local function ProcessGuildScan()
+    local task = guildScanTask
+    if not task then return end
+    local startedAt = ProfileMilliseconds()
+    local processed = 0
+    while task.index <= task.total
+        and processed < 25
+        and ProfileMilliseconds() - startedAt < SCAN_FRAME_BUDGET_MS do
+        local index = task.index
+        local values = { GetGuildRosterInfo(index) }
+        local name, rank, rankIndex, level, class, zone, note, officerNote,
+            online, status, classToken, achievementPoints, achievementRank,
+            isMobile, canSoR, reputationStanding, guid = unpack(values)
+        if name then
+            local yearsOffline, monthsOffline, daysOffline, hoursOffline
+            if GetGuildRosterLastOnline then
+                yearsOffline, monthsOffline, daysOffline, hoursOffline =
+                    GetGuildRosterLastOnline(index)
+            end
+            local member = {
+                rosterIndex = index,
+                name = name,
+                rank = rank,
+                rankIndex = rankIndex,
+                level = level,
+                class = class,
+                classToken = classToken,
+                zone = zone,
+                note = note,
+                officerNote = officerNote,
+                online = online == true or online == 1,
+                status = status,
+                achievementPoints = achievementPoints,
+                achievementRank = achievementRank,
+                isMobile = isMobile == true or isMobile == 1,
+                canSoR = canSoR == true or canSoR == 1,
+                reputationStanding = reputationStanding,
+                guid = guid,
+                yearsOffline = yearsOffline,
+                monthsOffline = monthsOffline,
+                daysOffline = daysOffline,
+                hoursOffline = hoursOffline
+            }
+            local shortName = name:match("^([^-]+)") or name
+            if shortName == task.currentName then
+                member.professions = task.currentProfessions
+            end
+            task.snapshot.members[#task.snapshot.members + 1] = member
+        end
+        task.index = index + 1
+        processed = processed + 1
+    end
+    if task.index > task.total then
+        -- Never replace a complete cached roster with a transient partial
+        -- server response.
+        if #task.snapshot.members < task.total then
+            guildScanTask = nil
+            if GuildRoster then
+                guildRosterResponsePending = true
+                pcall(GuildRoster)
+            end
+            guildRefreshDelay = 1.0
+            return
+        end
+        task.snapshot.events = ScanGuildEvents()
+        task.snapshot.capturedAt = time()
+        lastGuild = task.snapshot
+        guildScanTask = nil
+        dirty = true
+    else
+        task.nextAt = 0
+    end
+end
+
+local function ScanGuildBank()
+    local guildName = GetGuildInfo("player")
+    if not guildName or not GetNumGuildBankTabs then return nil end
+    local result = {
+        guildName = guildName,
+        realm = GetRealmName(),
+        capturedAt = time(),
+        money = GetGuildBankMoney and GetGuildBankMoney() or nil,
+        tabs = {}
+    }
+    local tabCount = GetNumGuildBankTabs() or 0
+    for tab = 1, tabCount do
+        local name, icon, isViewable, canDeposit, numWithdrawals,
+            remainingWithdrawals = GetGuildBankTabInfo(tab)
+        local tabRecord = {
+            index = tab,
+            name = name,
+            icon = icon,
+            isViewable = isViewable == true or isViewable == 1,
+            canDeposit = canDeposit == true or canDeposit == 1,
+            numWithdrawals = numWithdrawals,
+            remainingWithdrawals = remainingWithdrawals,
+            items = {}
+        }
+        if tabRecord.isViewable then
+            for slot = 1, 98 do
+                local texture, count, locked, _, quality =
+                    GetGuildBankItemInfo(tab, slot)
+                local link = GetGuildBankItemLink(tab, slot)
+                local item = ItemRecord(link, count, tab, slot, false)
+                if item then
+                    item.texture = item.texture or texture
+                    item.quality = item.quality or quality
+                    item.locked = locked == true or locked == 1
+                    tabRecord.items[#tabRecord.items + 1] = item
+                end
+            end
+        end
+        result.tabs[#result.tabs + 1] = tabRecord
+    end
+    result.events = ScanGuildBankEvents()
+    return result
+end
+
+local function CaptureGuildBankSnapshot()
+    local guildName = GetGuildInfo("player")
+    if not guildName or not GetNumGuildBankTabs then return end
+    local result = {
+        guildName = guildName,
+        realm = GetRealmName(),
+        capturedAt = time(),
+        money = GetGuildBankMoney and GetGuildBankMoney() or nil,
+        tabs = {}
+    }
+    local positions = {}
+    local tabCount = GetNumGuildBankTabs() or 0
+    for tab = 1, tabCount do
+        local name, icon, isViewable, canDeposit, numWithdrawals,
+            remainingWithdrawals = GetGuildBankTabInfo(tab)
+        local tabRecord = {
+            index = tab,
+            name = name,
+            icon = icon,
+            isViewable = isViewable == true or isViewable == 1,
+            canDeposit = canDeposit == true or canDeposit == 1,
+            numWithdrawals = numWithdrawals,
+            remainingWithdrawals = remainingWithdrawals,
+            items = {}
+        }
+        result.tabs[#result.tabs + 1] = tabRecord
+        if tabRecord.isViewable then
+            for slot = 1, 98 do
+                local texture, count, locked, _, quality =
+                    GetGuildBankItemInfo(tab, slot)
+                local link = GetGuildBankItemLink(tab, slot)
+                if link then
+                    positions[#positions + 1] = {
+                        tab = tab,
+                        slot = slot,
+                        target = tabRecord.items,
+                        texture = texture,
+                        count = count,
+                        locked = locked,
+                        quality = quality,
+                        link = link
+                    }
+                end
+            end
+        end
+    end
+    guildBankScanTask = {
+        snapshot = result,
+        positions = positions,
+        index = 1,
+        nextAt = 0
+    }
+end
+
+local function ProcessGuildBankScan()
+    local task = guildBankScanTask
+    if not task then return end
+    while task.index <= #task.positions do
+        local position = task.positions[task.index]
+        local item = ItemRecord(
+            position.link,
+            position.count,
+            position.tab,
+            position.slot,
+            false)
+        if item then
+            item.texture = item.texture or position.texture
+            item.quality = item.quality or position.quality
+            item.locked = position.locked == true or position.locked == 1
+            position.target[#position.target + 1] = item
+        end
+        task.index = task.index + 1
+    end
+    task.snapshot.events = ScanGuildBankEvents()
+    task.snapshot.capturedAt = time()
+    lastGuildBank = task.snapshot
+    lastGuildBankCapturedAt = time()
+    guildBankScanTask = nil
+    guildBankScannedThisSession = true
+    dirty = true
+end
+
+local function BeginPersonalBankScan()
+    if not bankOpen then return end
+    local positions = {}
+    positions[#positions + 1] = { bag = BANK_CONTAINER or -1 }
+    for bag = (NUM_BAG_SLOTS or 4) + 1,
+        (NUM_BAG_SLOTS or 4) + (NUM_BANKBAGSLOTS or 7) do
+        positions[#positions + 1] = { bag = bag }
+    end
+    local slots = {}
+    for _, position in ipairs(positions) do
+        local count = GetContainerNumSlots(position.bag) or 0
+        for slot = 1, count do
+            local _, itemCount, _, _, _, _, link =
+                GetContainerItemInfo(position.bag, slot)
+            link = link or GetContainerItemLink(position.bag, slot)
+            if link then
+                slots[#slots + 1] = {
+                    bag = position.bag,
+                    slot = slot,
+                    count = itemCount,
+                    link = link
+                }
+            end
+        end
+    end
+    personalBankScanTask = {
+        slots = slots,
+        items = {},
+        index = 1,
+        nextAt = 0
+    }
+end
+
+local function ProcessPersonalBankScan()
+    local task = personalBankScanTask
+    if not task then return end
+    local startedAt = ProfileMilliseconds()
+    local processed = 0
+    while task.index <= #task.slots
+        and processed < 8
+        and ProfileMilliseconds() - startedAt < SCAN_FRAME_BUDGET_MS do
+        local position = task.slots[task.index]
+        local item = ItemRecord(
+            position.link,
+            position.count,
+            position.bag,
+            position.slot)
+        if item then task.items[#task.items + 1] = item end
+        task.index = task.index + 1
+        processed = processed + 1
+    end
+    if task.index > #task.slots then
+        lastBank = task.items
+        lastBankCapturedAt = time()
+        personalBankScanTask = nil
+        dirty = true
+    else
+        task.nextAt = 0
+    end
+end
+
+local function BeginGuildBankLogQueries()
+    local tabCount = GetNumGuildBankTabs and GetNumGuildBankTabs() or 0
+    guildBankQueryLogTab = 1
+    guildBankQueryElapsed = 0
+    if tabCount == 0 then
+        CaptureGuildBankSnapshot()
+        guildBankQueryLogTab = nil
+    end
+end
+
+local function ScanQuests()
+    local result = {}
+    local collapsedHeaders = {}
+    -- Expanding and restoring headers can itself emit QUEST_LOG_UPDATE.
+    suppressQuestEventsUntil = (GetTime and GetTime() or 0) + 2
+    local function IsTrue(value)
+        return value == true or (type(value) == "number" and value ~= 0)
+    end
+    local initialEntries = GetNumQuestLogEntries() or 0
+    for index = 1, initialEntries do
+        local title, _, _, isHeader, isCollapsed = GetQuestLogTitle(index)
+        local header = IsTrue(isHeader)
+        local collapsed = IsTrue(isCollapsed)
+        if title and header and collapsed then
+            collapsedHeaders[title] = (collapsedHeaders[title] or 0) + 1
+        end
+    end
+    -- Collapsed headers hide their quests from the indexed quest log.
+    -- Expand them for the snapshot and restore their previous state afterwards.
+    if ExpandQuestHeader then pcall(ExpandQuestHeader, 0) end
+    local entries = GetNumQuestLogEntries() or 0
+    local currentHeader = nil
+    for index = 1, entries do
+        local title, level, suggestedGroup, isHeader, isCollapsed, isComplete,
+            frequency, questId = GetQuestLogTitle(index)
+        local header = IsTrue(isHeader)
+        if title and header then
+            currentHeader = title
+        elseif title then
+            if not questId or questId == 0 then
+                local questLink = GetQuestLink and GetQuestLink(index)
+                questId = questLink and tonumber(
+                    questLink:match("|Hquest:(%d+)") or questLink:match("quest:(%d+)"))
+                    or nil
+            end
+            local objectives = {}
+            local objectiveCount = GetNumQuestLeaderBoards
+                and (GetNumQuestLeaderBoards(index) or 0) or 0
+            for objectiveIndex = 1, objectiveCount do
+                local description, objectiveType, finished =
+                    GetQuestLogLeaderBoard(objectiveIndex, index)
+                if description then
+                    objectives[#objectives + 1] = {
+                        description = description,
+                        objectiveType = objectiveType,
+                        finished = finished == true or finished == 1
+                    }
+                end
+            end
+            result[#result + 1] = {
+                index = index, questId = questId, title = title, level = level,
+                suggestedGroup = suggestedGroup, complete = isComplete,
+                frequency = frequency, objectives = objectives,
+                header = currentHeader
+            }
+        end
+    end
+    if CollapseQuestHeader then
+        for index = (GetNumQuestLogEntries() or 0), 1, -1 do
+            local title, _, _, isHeader = GetQuestLogTitle(index)
+            local remaining = title and collapsedHeaders[title] or 0
+            if remaining > 0 and IsTrue(isHeader) then
+                pcall(CollapseQuestHeader, index)
+                collapsedHeaders[title] = remaining - 1
+            end
+        end
+    end
+    return result
+end
+
+local function IsTrue(value)
+    return value == true or (type(value) == "number" and value ~= 0)
+end
+
+local function SafeCall(functionName, ...)
+    if type(_G[functionName]) ~= "function" then return nil end
+    local values = { pcall(_G[functionName], ...) }
+    if not values[1] then return nil end
+    return unpack(values, 2)
+end
+
+local function CombatRatingPair(ratingId)
+    local rating = SafeCall("GetCombatRating", ratingId)
+    local chance = SafeCall("GetCombatRatingBonus", ratingId)
+    return { rating = rating, chance = chance }
+end
+
+local function HitRatingPair(ratingId, modifierFunctionName)
+    local pair = CombatRatingPair(ratingId)
+    pair.modifier = SafeCall(modifierFunctionName)
+    return pair
+end
+
+local function PowerTypeName(powerType)
+    if powerType == nil then return nil end
+    if _G["POWER_TYPE_" .. powerType] then return _G["POWER_TYPE_" .. powerType] end
+    local names = {
+        [0] = "MANA", [1] = "RAGE", [2] = "FOCUS", [3] = "ENERGY",
+        [4] = "COMBO_POINTS", [5] = "RUNES", [6] = "RUNIC_POWER",
+        [7] = "SOUL_SHARDS", [8] = "LUNAR_POWER", [9] = "HOLY_POWER"
+    }
+    return names[powerType]
+end
+
+local function ScanStats()
+    local primary = {
+        strength = select(1, UnitStat("player", 1)),
+        agility = select(1, UnitStat("player", 2)),
+        stamina = select(1, UnitStat("player", 3)),
+        intellect = select(1, UnitStat("player", 4)),
+        spirit = select(1, UnitStat("player", 5))
+    }
+    local powerType = UnitPowerType("player")
+    local resources = {
+        health = UnitHealth("player"),
+        healthMax = UnitHealthMax("player"),
+        powerType = powerType,
+        powerTypeName = PowerTypeName(powerType),
+        power = UnitPower("player", powerType),
+        powerMax = UnitPowerMax("player", powerType)
+    }
+    local baseArmor, effectiveArmor, armor = UnitArmor("player")
+    local attackPower = UnitAttackPower("player")
+    local rangedAttackPower = UnitRangedAttackPower("player")
+    local meleeHaste = SafeCall("GetMeleeHaste")
+        or SafeCall("GetCombatRatingBonus", CR_HASTE_MELEE)
+    local rangedHaste = SafeCall("GetRangedHaste")
+        or SafeCall("GetCombatRatingBonus", CR_HASTE_RANGED)
+    local spellHaste = SafeCall("GetSpellHaste")
+        or SafeCall("GetCombatRatingBonus", CR_HASTE_SPELL)
+    local expertise, offHandExpertise = SafeCall("GetExpertise")
+    local pvpPower = SafeCall("GetPvpPowerDamage")
+        or SafeCall("GetPvpPower")
+        or SafeCall("GetCombatRating", CR_PVP_POWER)
+    local pvpResilience = SafeCall("GetPvpResilience")
+        or SafeCall("GetCombatRating", CR_RESILIENCE_PLAYER_DAMAGE_TAKEN)
+    local manaRegen = SafeCall("GetManaRegen")
+    local _, combatRegen = SafeCall("GetPowerRegen")
+    local schools = {}
+    for school = 2, 7 do
+        local bonusDamage = SafeCall("GetSpellBonusDamage", school)
+        local schoolName = _G["SCHOOL_STRING_" .. school]
+            or _G["SCHOOL_STRING" .. school]
+        if bonusDamage or schoolName then
+            schools[#schools + 1] = {
+                id = school,
+                name = schoolName,
+                bonusDamage = bonusDamage
+            }
+        end
+    end
+    return {
+        primary = primary,
+        resources = resources,
+        armor = {
+            armor = armor,
+            effectiveArmor = effectiveArmor,
+            baseArmor = baseArmor
+        },
+        attack = {
+            attackPower = attackPower,
+            rangedAttackPower = rangedAttackPower
+        },
+        haste = {
+            melee = meleeHaste,
+            spell = spellHaste,
+            ranged = rangedHaste
+        },
+        crit = {
+            melee = SafeCall("GetCritChance"),
+            spell = SafeCall("GetSpellCritChance"),
+            ranged = SafeCall("GetRangedCritChance")
+        },
+        mastery = {
+            rating = SafeCall("GetMastery"),
+            effect = SafeCall("GetMasteryEffect")
+        },
+        hit = {
+            melee = HitRatingPair(CR_HIT_MELEE, "GetHitModifier"),
+            spell = HitRatingPair(CR_HIT_SPELL, "GetSpellHitModifier"),
+            ranged = CombatRatingPair(CR_HIT_RANGED)
+        },
+        expertise = {
+            main = expertise,
+            offHand = offHandExpertise,
+            rating = SafeCall("GetCombatRating", CR_EXPERTISE)
+        },
+        pvp = {
+            power = pvpPower,
+            resilience = pvpResilience,
+            powerHealing = SafeCall("GetPvpPowerHealing")
+        },
+        defense = {
+            dodge = SafeCall("GetDodgeChance"),
+            parry = SafeCall("GetParryChance"),
+            block = SafeCall("GetBlockChance")
+        },
+        regen = {
+            mana = manaRegen,
+            combat = combatRegen
+        },
+        spellBonus = {
+            healing = SafeCall("GetSpellBonusHealing"),
+            schools = schools
+        }
+    }
+end
+
+local function CurrencyIdFromIndex(index)
+    if GetCurrencyListLink then
+        local link = GetCurrencyListLink(index)
+        if link then
+            local id = tonumber(link:match("currency:(%d+)"))
+            if id then return id end
+        end
+    end
+    if GetCurrencyListInfo then
+        local _, _, _, _, _, _, _, _, _, _, _, itemID = GetCurrencyListInfo(index)
+        if itemID and itemID > 0 then return itemID end
+    end
+    return nil
+end
+
+local function NormalizeCurrencyAmount(value)
+    if not value or value <= 0 then return value end
+    return math.floor(value / 100)
+end
+
+local function ScanCurrencies()
+    local result = {}
+    if not GetCurrencyListSize or not GetCurrencyListInfo then return result end
+    local count = GetCurrencyListSize() or 0
+    for index = 1, count do
+        local name, isHeader, _, _, isWatched, amount, icon, maximum,
+            hasWeeklyLimit, currentWeeklyAmount, _, itemID =
+            GetCurrencyListInfo(index)
+        if name then
+            local normalizedMaximum = maximum and NormalizeCurrencyAmount(maximum)
+            local normalizedWeeklyEarned = currentWeeklyAmount
+                and NormalizeCurrencyAmount(currentWeeklyAmount) or nil
+            local weeklyCap = nil
+            if IsTrue(hasWeeklyLimit) and normalizedMaximum and normalizedMaximum > 0 then
+                weeklyCap = normalizedMaximum
+            end
+            result[#result + 1] = {
+                id = CurrencyIdFromIndex(index) or itemID,
+                name = name,
+                count = amount or 0,
+                icon = icon,
+                weeklyCap = weeklyCap,
+                weeklyEarned = normalizedWeeklyEarned,
+                totalCap = (normalizedMaximum and normalizedMaximum > 0
+                    and not IsTrue(hasWeeklyLimit)) and normalizedMaximum or nil,
+                isHeader = IsTrue(isHeader),
+                isWatched = IsTrue(isWatched)
+            }
+        end
+    end
+    return result
+end
+
+local function ScanReputations()
+    local result = {}
+    if not GetNumFactions or not GetFactionInfo then return result end
+    for index = 1, (GetNumFactions() or 0) do
+        local name, _, standingId, barMin, barMax, barValue, atWarWith,
+            canToggleAtWar, isHeader, isCollapsed, hasRep, isWatched =
+            GetFactionInfo(index)
+        if name then
+            local standingText = standingId
+                and _G["FACTION_STANDING_LABEL" .. standingId] or nil
+            result[#result + 1] = {
+                name = name,
+                standingId = standingId,
+                standingText = standingText,
+                barMin = barMin,
+                barMax = barMax,
+                barValue = barValue,
+                atWarWith = IsTrue(atWarWith),
+                canToggleAtWar = IsTrue(canToggleAtWar),
+                isHeader = IsTrue(isHeader),
+                isCollapsed = IsTrue(isCollapsed),
+                isWatched = IsTrue(isWatched),
+                hasRep = IsTrue(hasRep)
+            }
+        end
+    end
+    return result
+end
+
+local function ScanLocation()
+    if SetMapToCurrentZone then pcall(SetMapToCurrentZone) end
+    local x, y = 0, 0
+    if GetPlayerMapPosition then
+        x, y = GetPlayerMapPosition("player")
+    end
+    local instanceName, instanceType, difficulty, difficultyName =
+        SafeCall("GetInstanceInfo")
+    local bindZone, bindSubZone = SafeCall("GetBindLocation")
+    local bindLocation = nil
+    if bindZone then
+        bindLocation = bindSubZone and bindSubZone ~= ""
+            and (bindZone .. " · " .. bindSubZone) or bindZone
+    end
+    return {
+        zoneText = GetZoneText and GetZoneText() or nil,
+        realZoneText = GetRealZoneText and GetRealZoneText() or nil,
+        subZoneText = GetSubZoneText and GetSubZoneText() or nil,
+        mapName = SafeCall("GetMapName"),
+        mapAreaId = SafeCall("GetCurrentMapAreaID"),
+        x = x,
+        y = y,
+        instanceName = instanceName,
+        instanceType = instanceType,
+        difficulty = difficulty,
+        difficultyName = difficultyName,
+        isInInstance = IsTrue(SafeCall("IsInInstance")),
+        bindLocation = bindLocation,
+        bindZone = bindZone,
+        bindSubZone = bindSubZone
+    }
+end
+
+local function LoadPvpQueue()
+    pvpEvents = {}
+    if type(PandaWOWBridgePayload) ~= "string" or PandaWOWBridgePayload == "" then
+        return
+    end
+    local decoded = DecodeJson(PandaWOWBridgePayload)
+    if type(decoded) == "table" and type(decoded.pvpEvents) == "table" then
+        pvpEvents = decoded.pvpEvents
+    end
+end
+
+local function PvpPlayerInfo(guid, fallbackName)
+    local className, classToken, raceName, raceToken, sex, name, realm
+    if guid and GetPlayerInfoByGUID then
+        className, classToken, raceName, raceToken, sex, name, realm =
+            GetPlayerInfoByGUID(guid)
+    end
+    local displayName = fallbackName or name
+    if displayName and realm and realm ~= "" and not displayName:find("-", 1, true) then
+        displayName = displayName .. "-" .. realm
+    end
+    return displayName, className, classToken, raceName, sex
+end
+
+local function AddPvpEvent(kind, opponentGuid, opponentName)
+    local ownerName = UnitName("player")
+    local ownerRealm = GetRealmName()
+    if not ownerName or not ownerRealm or (not opponentName and not opponentGuid) then return end
+    pvpEventSequence = pvpEventSequence + 1
+    local location = ScanLocation()
+    local displayName, className, classToken, raceName, sex =
+        PvpPlayerInfo(opponentGuid, opponentName)
+    if not displayName then return end
+    pvpEvents[#pvpEvents + 1] = {
+        eventId = table.concat({
+            pvpSessionId,
+            tostring(pvpEventSequence),
+            kind,
+            opponentGuid or displayName or "unknown"
+        }, ":"),
+        kind = kind,
+        occurredAt = time(),
+        ownerName = ownerName,
+        ownerRealm = ownerRealm,
+        ownerGuid = UnitGUID("player"),
+        opponentGuid = opponentGuid,
+        opponentName = displayName,
+        opponentClassName = className,
+        opponentClassToken = classToken,
+        opponentRaceName = raceName,
+        opponentSex = sex,
+        zoneText = location.zoneText,
+        subZoneText = location.subZoneText,
+        mapName = location.mapName,
+        mapAreaId = location.mapAreaId,
+        x = location.x,
+        y = location.y,
+        instanceName = location.instanceName,
+        instanceType = location.instanceType
+    }
+    dirty = true
+end
+
+local pvpDamageEvents = {
+    SWING_DAMAGE = true,
+    RANGE_DAMAGE = true,
+    SPELL_DAMAGE = true,
+    SPELL_PERIODIC_DAMAGE = true,
+    DAMAGE_SHIELD = true,
+    DAMAGE_SPLIT = true
+}
+
+local function IsPlayerCombatObject(flags)
+    return type(flags) == "number"
+        and bit and bit.band
+        and bit.band(flags, COMBATLOG_OBJECT_TYPE_PLAYER or 0x00000400) ~= 0
+end
+
+local function RecordPvpDeath(guid, name)
+    if pvpDeathRecorded then return end
+    if not guid and pvpLastAttacker and time() - pvpLastAttacker.at <= 60 then
+        guid = pvpLastAttacker.guid
+        name = pvpLastAttacker.name
+    end
+    if not guid and not name then return end
+    AddPvpEvent("death", guid, name)
+    pvpDeathRecorded = true
+    pvpFirstAttacks = {}
+end
+
+local function HandlePvpCombatLog(...)
+    local _, subEvent, _, sourceGuid, sourceName, sourceFlags, _,
+        destGuid, destName = ...
+    local playerGuid = UnitGUID("player")
+    if not playerGuid then return end
+
+    if pvpDamageEvents[subEvent]
+        and destGuid == playerGuid
+        and sourceGuid ~= playerGuid
+        and IsPlayerCombatObject(sourceFlags) then
+        local key = sourceGuid or sourceName
+        local now = time()
+        pvpLastAttacker = { guid = sourceGuid, name = sourceName, at = now }
+        if not UnitIsDeadOrGhost or not UnitIsDeadOrGhost("player") then
+            pvpDeathRecorded = false
+        end
+        if key and (not pvpFirstAttacks[key] or now - pvpFirstAttacks[key] >= 900) then
+            pvpFirstAttacks[key] = now
+            AddPvpEvent("attacked", sourceGuid, sourceName)
+        end
+    elseif subEvent == "PARTY_KILL" then
+        if sourceGuid == playerGuid and IsPlayerCombatObject(select(10, ...)) then
+            AddPvpEvent("kill", destGuid, destName)
+        elseif destGuid == playerGuid and IsPlayerCombatObject(sourceFlags) then
+            RecordPvpDeath(sourceGuid, sourceName)
+        end
+    elseif subEvent == "UNIT_DIED" and destGuid == playerGuid then
+        RecordPvpDeath(nil, nil)
+    end
+end
+
+local function CharacterKey()
+    return (GetRealmName() or "") .. "\031" .. (UnitName("player") or "")
+end
+
+local function RefreshSessionCache(scheduleGuildScan)
+    lastInventory = ScanContainers(0, NUM_BAG_SLOTS or 4)
+    lastFriends = ScanFriends()
+    lastIgnores = ScanIgnores()
+    lastQuests = ScanQuests()
+    lastReputations = ScanReputations()
+    if scheduleGuildScan then BeginGuildScan() end
+end
+
+local function CalendarEventIdentity(title, calendarType, eventType, texture)
+    return table.concat({
+        title or "",
+        calendarType or "",
+        eventType or "",
+        texture or ""
+    }, "\031")
+end
+
+local function IsPublicCalendarEvent(calendarType)
+    return calendarType == "HOLIDAY" or calendarType == "SYSTEM"
+end
+
+local function CalendarEventDescription(monthOffset, day, eventIndex)
+    if not CalendarOpenEvent or not CalendarGetEventInfo then return nil end
+    local opened = pcall(CalendarOpenEvent, monthOffset, day, eventIndex)
+    if not opened then return nil end
+    local ok, _, description = pcall(CalendarGetEventInfo)
+    if CalendarCloseEvent then pcall(CalendarCloseEvent) end
+    if ok and type(description) == "string" and description ~= "" then
+        return description
+    end
+    return nil
+end
+
+local function ScanCalendarEvents()
+    if not CalendarGetNumDayEvents or not CalendarGetDayEvent then return {} end
+
+    local now = time()
+    local current = date("*t", now)
+    local currentYear = current.year
+    local currentMonth = current.month
+    local occurrences = {}
+
+    -- Include the previous month so a long-running event remains active, and
+    -- keep two months ahead for the next-event card.
+    for dayOffset = -31, 60 do
+        local target = date("*t", now + dayOffset * 86400)
+        local monthOffset =
+            (target.year - currentYear) * 12 + (target.month - currentMonth)
+        local okCount, count = pcall(
+            CalendarGetNumDayEvents,
+            monthOffset,
+            target.day)
+        if okCount and type(count) == "number" then
+            for eventIndex = 1, count do
+                local ok, title, hour, minute, calendarType, sequenceType,
+                    eventType, texture = pcall(
+                        CalendarGetDayEvent,
+                        monthOffset,
+                        target.day,
+                        eventIndex)
+                if ok
+                    and type(title) == "string"
+                    and title ~= ""
+                    and IsPublicCalendarEvent(calendarType) then
+                    local eventHour = tonumber(hour) or 0
+                    local eventMinute = tonumber(minute) or 0
+                    local dayAt = time({
+                        year = target.year,
+                        month = target.month,
+                        day = target.day,
+                        hour = 0,
+                        min = 0,
+                        sec = 0
+                    })
+                    occurrences[#occurrences + 1] = {
+                        identity = CalendarEventIdentity(
+                            title, calendarType, eventType, texture),
+                        title = title,
+                        hour = eventHour,
+                        minute = eventMinute,
+                        calendarType = calendarType,
+                        sequenceType = sequenceType,
+                        eventType = eventType,
+                        texture = texture,
+                        dayAt = dayAt,
+                        eventAt = time({
+                            year = target.year,
+                            month = target.month,
+                            day = target.day,
+                            hour = eventHour,
+                            min = eventMinute,
+                            sec = 0
+                        }),
+                        monthOffset = monthOffset,
+                        day = target.day,
+                        eventIndex = eventIndex
+                    }
+                end
+            end
+        end
+    end
+
+    table.sort(occurrences, function(left, right)
+        if left.identity == right.identity then
+            return left.dayAt < right.dayAt
+        end
+        return left.identity < right.identity
+    end)
+
+    local groups = {}
+    for _, occurrence in ipairs(occurrences) do
+        local group = groups[#groups]
+        if not group
+            or group.identity ~= occurrence.identity
+            or occurrence.dayAt - group.lastDayAt > 129600 then
+            group = {
+                identity = occurrence.identity,
+                title = occurrence.title,
+                calendarType = occurrence.calendarType,
+                eventType = occurrence.eventType,
+                texture = occurrence.texture,
+                first = occurrence,
+                last = occurrence,
+                lastDayAt = occurrence.dayAt
+            }
+            groups[#groups + 1] = group
+        else
+            group.last = occurrence
+            group.lastDayAt = occurrence.dayAt
+        end
+    end
+
+    local result = {}
+    for _, group in ipairs(groups) do
+        local startAt = group.first.eventAt
+        local endAt
+        if group.last.dayAt == group.first.dayAt then
+            endAt = group.last.dayAt + 86399
+        else
+            endAt = group.last.eventAt
+            if endAt <= startAt or group.last.hour == 0 and group.last.minute == 0 then
+                endAt = group.last.dayAt + 86399
+            end
+        end
+        result[#result + 1] = {
+            title = group.title,
+            description = CalendarEventDescription(
+                group.first.monthOffset,
+                group.first.day,
+                group.first.eventIndex),
+            calendarType = group.calendarType,
+            eventType = group.eventType,
+            texture = group.texture,
+            startAt = startAt,
+            endAt = endAt,
+            capturedAt = now
+        }
+    end
+    return result
+end
+
+local function ScanCharacter()
+    local name, realm = UnitName("player"), GetRealmName()
+    local guildName, guildRankName, guildRankIndex = GetGuildInfo("player")
+    local specialization = GetSpecialization and GetSpecialization() or nil
+    local specializationId, specializationName
+    if specialization and GetSpecializationInfo then
+        specializationId, specializationName = GetSpecializationInfo(specialization)
+    end
+
+    return {
+        capturedAt = time(),
+        name = name,
+        realm = realm,
+        guid = UnitGUID("player"),
+        className = UnitClass("player"),
+        classToken = select(2, UnitClass("player")),
+        raceName = UnitRace("player"),
+        raceToken = select(2, UnitRace("player")),
+        sex = UnitSex("player"),
+        level = UnitLevel("player"),
+        faction = UnitFactionGroup("player"),
+        guildName = guildName,
+        guildRankName = guildRankName,
+        guildRankIndex = guildRankIndex,
+        money = GetMoney(),
+        totalTimePlayed = lastTotalTimePlayed,
+        levelTimePlayed = lastLevelTimePlayed,
+        specializationId = specializationId,
+        specializationIndex = specialization,
+        specializationName = specializationName,
+        equipment = ScanEquipment(),
+        inventory = lastInventory,
+        talents = ScanTalents(),
+        glyphs = ScanGlyphs(),
+        friends = lastFriends,
+        ignores = lastIgnores,
+        quests = lastQuests,
+        professions = ScanProfessions(),
+        guild = lastGuild,
+        guildBank = lastGuildBank,
+        guildBankCapturedAt = lastGuildBankCapturedAt,
+        bank = lastBank,
+        bankCapturedAt = lastBankCapturedAt,
+        stats = ScanStats(),
+        currencies = ScanCurrencies(),
+        reputations = lastReputations,
+        location = ScanLocation()
+    }
+end
+
+local function SameCharacter(left, right)
+    if type(left) ~= "table" or type(right) ~= "table" then return false end
+    if left.guid and left.guid ~= "" and right.guid and right.guid ~= "" then
+        return left.guid == right.guid
+    end
+    return string.lower(left.realm or "") == string.lower(right.realm or "")
+        and string.lower(left.name or "") == string.lower(right.name or "")
+end
+
+local function SaveSnapshot()
+    if not sessionInitialized or not UnitExists("player") then return end
+    local previous
+    if type(PandaWOWBridgePayload) == "string" and PandaWOWBridgePayload ~= "" then
+        previous = DecodeJson(PandaWOWBridgePayload)
+    end
+    local root = {
+        schemaVersion = SCHEMA_VERSION,
+        generatedAt = time(),
+        calendarCapturedAt = lastCalendarCapturedAt,
+        calendarEvents = lastCalendarEvents or {},
+        pvpEvents = pvpEvents,
+        characters = {}
+    }
+    local character = ScanCharacter()
+
+    -- SavedVariables are account-wide. Preserve snapshots written by other
+    -- characters and replace only the current character's record.
+    for _, stored in ipairs(
+        type(previous) == "table"
+            and type(previous.characters) == "table"
+            and previous.characters
+            or {}) do
+        if not SameCharacter(stored, character) then
+            root.characters[#root.characters + 1] = stored
+        end
+    end
+    root.characters[#root.characters + 1] = character
+    PandaWOWBridgePayload = EncodeJson(root)
+    dirty = false
+end
+
+local events = {
+    "PLAYER_LOGIN", "PLAYER_ENTERING_WORLD", "PLAYER_EQUIPMENT_CHANGED",
+    "PLAYER_MONEY", "PLAYER_TALENT_UPDATE",
+    "GLYPH_ADDED", "GLYPH_UPDATED", "GLYPH_REMOVED",
+    "SKILL_LINES_CHANGED", "TRADE_SKILL_UPDATE",
+    "FRIENDLIST_UPDATE", "IGNORELIST_UPDATE",
+    "GUILD_ROSTER_UPDATE", "GUILD_EVENT_LOG_UPDATE",
+    "TIME_PLAYED_MSG",
+    "GUILDBANKFRAME_OPENED", "GUILDBANKFRAME_CLOSED",
+    "GUILDBANKBAGSLOTS_CHANGED", "GUILDBANK_UPDATE_TABS",
+    "GUILDBANKLOG_UPDATE", "GUILDBANK_UPDATE_MONEY",
+    "BANKFRAME_OPENED", "BANKFRAME_CLOSED",
+    "COMBAT_LOG_EVENT_UNFILTERED", "PLAYER_DEAD",
+    "PLAYER_ALIVE", "PLAYER_UNGHOST",
+    "PLAYER_LOGOUT"
+}
+for _, event in ipairs(events) do
+    -- Private 5.4.8 clients may omit individual retail events.
+    pcall(frame.RegisterEvent, frame, event)
+end
+
+frame:SetScript("OnEvent", function(_, event, ...)
+    local arg1 = ...
+    if event == "BANKFRAME_OPENED" then
+        bankOpen = true
+        personalBankScanTask = nil
+        personalBankScanDelay = 0.25
+        dirty = true
+    elseif event == "BANKFRAME_CLOSED" then
+        if personalBankScanDelay and not personalBankScanTask then
+            BeginPersonalBankScan()
+        end
+        bankOpen = false
+        personalBankScanDelay = nil
+        SaveSnapshot()
+    elseif event == "GUILDBANKFRAME_OPENED" then
+        guildBankOpen = true
+        if not guildBankScanStartedThisSession then
+            guildBankScanStartedThisSession = true
+            guildBankQueryTab = 1
+            guildBankQueryElapsed = 0
+            guildBankCaptureDelay = nil
+        end
+    elseif event == "GUILDBANKBAGSLOTS_CHANGED"
+        or event == "GUILDBANK_UPDATE_TABS"
+        or event == "GUILDBANKLOG_UPDATE"
+        or event == "GUILDBANK_UPDATE_MONEY" then
+        -- QueryGuildBankTab may emit several events per tab. Scanning every
+        -- event would repeatedly walk all 98 slots of every vault.
+        if guildBankOpen
+            and not guildBankScannedThisSession
+            and not guildBankQueryTab
+            and not guildBankQueryLogTab
+            and not guildBankScanTask then
+            guildBankCaptureDelay = 0.75
+        end
+    elseif event == "GUILDBANKFRAME_CLOSED" then
+        if not guildBankScannedThisSession and not guildBankScanTask then
+            if guildBankQueryTab or guildBankQueryLogTab then
+                -- The server query did not finish. Allow one fresh attempt on
+                -- the next opening instead of saving an incomplete vault.
+                guildBankScanStartedThisSession = false
+            elseif guildBankScanStartedThisSession then
+                CaptureGuildBankSnapshot()
+            end
+        end
+        guildBankOpen = false
+        guildBankQueryTab = nil
+        guildBankQueryLogTab = nil
+        guildBankCaptureDelay = nil
+        SaveSnapshot()
+    elseif event == "PLAYER_LOGIN" then
+        -- Heavy scans only on login/logout. Request roster/log/friends once here;
+        -- do not call GuildRoster inside ScanGuild (causes roster update loop).
+        guildRosterResponsePending = GuildRoster ~= nil
+        guildEventResponsePending = QueryGuildEventLog ~= nil
+        friendsResponsePending = ShowFriends ~= nil
+        if GuildRoster then pcall(GuildRoster) end
+        if QueryGuildEventLog then pcall(QueryGuildEventLog) end
+        if ShowFriends then pcall(ShowFriends) end
+        if RequestTimePlayed then pcall(RequestTimePlayed) end
+        LoadPvpQueue()
+        RefreshSessionCache(true)
+        lastCalendarEvents = ScanCalendarEvents()
+        lastCalendarCapturedAt = time()
+        calendarRescanDelay = 2.0
+        sessionInitialized = true
+        dirty = true
+    elseif event == "FRIENDLIST_UPDATE" then
+        if friendsResponsePending then
+            friendsResponsePending = false
+            lastFriends = ScanFriends()
+            dirty = true
+        end
+    elseif event == "IGNORELIST_UPDATE" then
+        lastIgnores = ScanIgnores()
+        dirty = true
+    elseif event == "GUILD_ROSTER_UPDATE" then
+        if guildRosterResponsePending then
+            guildRosterResponsePending = false
+            guildRefreshDelay = 0.75
+        end
+    elseif event == "GUILD_EVENT_LOG_UPDATE" then
+        if guildEventResponsePending then
+            guildEventResponsePending = false
+            guildRefreshDelay = 0.75
+        end
+    elseif event == "TIME_PLAYED_MSG" then
+        local totalTime, levelTime = ...
+        lastTotalTimePlayed = tonumber(totalTime)
+        lastLevelTimePlayed = tonumber(levelTime)
+        dirty = true
+    elseif event == "SKILL_LINES_CHANGED" or event == "TRADE_SKILL_UPDATE" then
+        dirty = true
+    elseif event == "COMBAT_LOG_EVENT_UNFILTERED" then
+        HandlePvpCombatLog(...)
+    elseif event == "PLAYER_DEAD" then
+        RecordPvpDeath(nil, nil)
+        pvpFirstAttacks = {}
+    elseif event == "PLAYER_ALIVE" or event == "PLAYER_UNGHOST" then
+        pvpDeathRecorded = false
+        pvpLastAttacker = nil
+    elseif event == "PLAYER_LOGOUT" then
+        -- Do not begin asynchronous work while the client is shutting down.
+        -- Cached bank/guild data was already updated by their chunked scans.
+        RefreshSessionCache(false)
+        SaveSnapshot()
+    elseif event ~= "ADDON_LOADED" or arg1 == ADDON_NAME then
+        dirty = true
+    end
+end)
+
+frame:SetScript("OnUpdate", function(_, delta)
+    local now = GetTime and GetTime() or 0
+    if guildRefreshDelay then
+        guildRefreshDelay = guildRefreshDelay - delta
+        if guildRefreshDelay <= 0 then
+            guildRefreshDelay = nil
+            BeginGuildScan()
+        end
+    end
+    if guildScanTask and now >= (guildScanTask.nextAt or 0) then
+        ProcessGuildScan()
+    end
+    if bankOpen and personalBankScanDelay then
+        personalBankScanDelay = personalBankScanDelay - delta
+        if personalBankScanDelay <= 0 then
+            personalBankScanDelay = nil
+            BeginPersonalBankScan()
+        end
+    end
+    if personalBankScanTask
+        and now >= (personalBankScanTask.nextAt or 0) then
+        ProcessPersonalBankScan()
+    end
+    if calendarRescanDelay then
+        calendarRescanDelay = calendarRescanDelay - delta
+        if calendarRescanDelay <= 0 then
+            lastCalendarEvents = ScanCalendarEvents()
+            lastCalendarCapturedAt = time()
+            calendarRescanDelay = nil
+            dirty = true
+        end
+    end
+    if guildBankOpen and guildBankQueryTab then
+        guildBankQueryElapsed = guildBankQueryElapsed + delta
+        if guildBankQueryElapsed >= 0.45 then
+            guildBankQueryElapsed = 0
+            local tabCount = GetNumGuildBankTabs and GetNumGuildBankTabs() or 0
+            local requestedTab = false
+            while guildBankQueryTab <= tabCount do
+                local _, _, isViewable = GetGuildBankTabInfo(guildBankQueryTab)
+                local current = guildBankQueryTab
+                guildBankQueryTab = guildBankQueryTab + 1
+                if isViewable == true or isViewable == 1 then
+                    if QueryGuildBankTab then pcall(QueryGuildBankTab, current) end
+                    requestedTab = true
+                    break
+                end
+            end
+            if guildBankQueryTab > tabCount and not requestedTab then
+                guildBankQueryTab = nil
+                BeginGuildBankLogQueries()
+            end
+        end
+    elseif guildBankOpen and guildBankQueryLogTab then
+        guildBankQueryElapsed = guildBankQueryElapsed + delta
+        if guildBankQueryElapsed >= 0.45 then
+            guildBankQueryElapsed = 0
+            local tabCount = GetNumGuildBankTabs and GetNumGuildBankTabs() or 0
+            local logTab = guildBankQueryLogTab
+            if QueryGuildBankLog then pcall(QueryGuildBankLog, logTab) end
+            guildBankQueryLogTab = logTab + 1
+            if guildBankQueryLogTab > tabCount + 1 then
+                guildBankQueryLogTab = nil
+                -- The final guild-bank log response is asynchronous too.
+                guildBankCaptureDelay = 0.75
+            end
+        end
+    end
+    if guildBankOpen and guildBankCaptureDelay then
+        guildBankCaptureDelay = guildBankCaptureDelay - delta
+        if guildBankCaptureDelay <= 0 then
+            guildBankCaptureDelay = nil
+            CaptureGuildBankSnapshot()
+        end
+    end
+    if guildBankScanTask
+        and now >= (guildBankScanTask.nextAt or 0) then
+        ProcessGuildBankScan()
+    end
+    if not dirty then return end
+    elapsed = elapsed + delta
+    if elapsed >= SAVE_DELAY then
+        elapsed = 0
+        SaveSnapshot()
+    end
+end)

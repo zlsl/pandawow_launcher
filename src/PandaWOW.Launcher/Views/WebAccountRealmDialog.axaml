@@ -1,0 +1,71 @@
+<Window
+    x:Class="PandaWOW.Launcher.Views.WebAccountRealmDialog"
+    xmlns="https://github.com/avaloniaui"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    Title="Выбор игрового мира · PandaWOW"
+    Icon="avares://PandaWOW.Launcher/Assets/app.ico"
+    Width="500"
+    Height="250"
+    CanResize="False"
+    Background="#090C12"
+    WindowStartupLocation="CenterOwner">
+
+  <Window.Styles>
+    <Style Selector="Button.realm">
+      <Setter Property="Height" Value="62" />
+      <Setter Property="Padding" Value="18,10" />
+      <Setter Property="HorizontalContentAlignment" Value="Center" />
+      <Setter Property="Background" Value="#DB18212E" />
+      <Setter Property="BorderBrush" Value="#52647C" />
+      <Setter Property="BorderThickness" Value="1" />
+      <Setter Property="CornerRadius" Value="10" />
+      <Setter Property="Foreground" Value="#F3E3C6" />
+      <Setter Property="FontSize" Value="17" />
+      <Setter Property="FontWeight" Value="Bold" />
+    </Style>
+    <Style Selector="Button.realm:pointerover">
+      <Setter Property="Background" Value="#E7273548" />
+      <Setter Property="BorderBrush" Value="#E8B45C" />
+    </Style>
+  </Window.Styles>
+
+  <Grid>
+    <Border>
+      <Border.Background>
+        <LinearGradientBrush StartPoint="0%,0%" EndPoint="100%,100%">
+          <GradientStop Offset="0" Color="#151E2B" />
+          <GradientStop Offset="0.58" Color="#0B1018" />
+          <GradientStop Offset="1" Color="#21160B" />
+        </LinearGradientBrush>
+      </Border.Background>
+    </Border>
+
+    <StackPanel Margin="28" Spacing="22">
+      <StackPanel Spacing="5">
+        <TextBlock
+            HorizontalAlignment="Center"
+            Foreground="#F2E5CC"
+            FontSize="27"
+            FontWeight="Bold"
+            Text="Выберите игровой мир" />
+        <TextBlock
+            HorizontalAlignment="Center"
+            Foreground="#8F9DB0"
+            FontSize="14"
+            Text="Выбор будет сохранён в текущей web-сессии" />
+      </StackPanel>
+
+      <Grid ColumnDefinitions="*,*" ColumnSpacing="14">
+        <Button
+            Classes="realm"
+            Click="OnX100Click"
+            Content="PandaWoW x100" />
+        <Button
+            Grid.Column="1"
+            Classes="realm"
+            Click="OnFunClick"
+            Content="PandaWoW Fun" />
+      </Grid>
+    </StackPanel>
+  </Grid>
+</Window>

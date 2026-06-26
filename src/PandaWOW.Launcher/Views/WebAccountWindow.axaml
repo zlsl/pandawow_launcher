@@ -1,0 +1,301 @@
+<Window
+    x:Class="PandaWOW.Launcher.Views.WebAccountWindow"
+    x:DataType="vm:WebAccountWindowViewModel"
+    xmlns="https://github.com/avaloniaui"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:model="using:PandaWOW.Launcher.Models"
+    xmlns:vm="using:PandaWOW.Launcher.ViewModels"
+    Title="Личный кабинет · PandaWOW"
+    Icon="avares://PandaWOW.Launcher/Assets/app.ico"
+    Width="1120"
+    Height="720"
+    MinWidth="960"
+    MinHeight="560"
+    Background="#090C12"
+    WindowStartupLocation="CenterOwner">
+
+  <Window.Styles>
+    <Style Selector="Border.infoCell">
+      <Setter Property="Padding" Value="12,9" />
+      <Setter Property="BorderBrush" Value="#2F3D52" />
+      <Setter Property="BorderThickness" Value="0,0,1,0" />
+    </Style>
+    <Style Selector="TextBlock.label">
+      <Setter Property="Foreground" Value="#79AFA5" />
+      <Setter Property="FontSize" Value="11" />
+      <Setter Property="FontWeight" Value="SemiBold" />
+    </Style>
+    <Style Selector="TextBlock.value">
+      <Setter Property="Foreground" Value="#F3F5F8" />
+      <Setter Property="FontSize" Value="14" />
+      <Setter Property="FontWeight" Value="Bold" />
+      <Setter Property="TextTrimming" Value="CharacterEllipsis" />
+    </Style>
+    <Style Selector="Button.realm">
+      <Setter Property="Padding" Value="14,7" />
+      <Setter Property="Background" Value="#26372F" />
+      <Setter Property="BorderBrush" Value="#568873" />
+      <Setter Property="BorderThickness" Value="1" />
+      <Setter Property="CornerRadius" Value="8" />
+      <Setter Property="Foreground" Value="#B7E7D2" />
+      <Setter Property="FontSize" Value="13" />
+      <Setter Property="FontWeight" Value="Bold" />
+    </Style>
+    <Style Selector="Button.realm:pointerover">
+      <Setter Property="Background" Value="#345044" />
+      <Setter Property="BorderBrush" Value="#E8B45C" />
+    </Style>
+    <Style Selector="Border.characterCard">
+      <Setter Property="Background" Value="#D6111823" />
+      <Setter Property="BorderBrush" Value="#34445B" />
+      <Setter Property="BorderThickness" Value="1" />
+      <Setter Property="CornerRadius" Value="10" />
+      <Setter Property="Padding" Value="14" />
+    </Style>
+    <Style Selector="TabItem">
+      <Setter Property="Foreground" Value="#93A1B5" />
+      <Setter Property="FontSize" Value="14" />
+      <Setter Property="FontWeight" Value="SemiBold" />
+      <Setter Property="Padding" Value="16,9" />
+    </Style>
+    <Style Selector="TabItem:selected">
+      <Setter Property="Foreground" Value="#F2E5CC" />
+    </Style>
+  </Window.Styles>
+
+  <Grid>
+    <Border>
+      <Border.Background>
+        <LinearGradientBrush StartPoint="0%,0%" EndPoint="100%,100%">
+          <GradientStop Offset="0" Color="#121A27" />
+          <GradientStop Offset="0.55" Color="#090D14" />
+          <GradientStop Offset="1" Color="#18110A" />
+        </LinearGradientBrush>
+      </Border.Background>
+    </Border>
+
+    <Grid Margin="20" RowDefinitions="Auto,Auto,*" RowSpacing="12">
+      <Grid ColumnDefinitions="*,Auto">
+        <StackPanel Spacing="1">
+          <TextBlock Foreground="#F2E5CC" FontSize="21" FontWeight="Bold" Text="Личный кабинет" />
+          <TextBlock Foreground="#8391A5" FontSize="12" Text="Основная информация аккаунта" />
+        </StackPanel>
+        <Button
+            Grid.Column="1"
+            Classes="realm"
+            Command="{Binding ChangeRealmCommand}"
+            Content="{Binding Realm}" />
+      </Grid>
+
+      <Border
+          Grid.Row="1"
+          Background="#E5111721"
+          BorderBrush="#334158"
+          BorderThickness="1"
+          CornerRadius="10">
+        <Grid RowDefinitions="Auto,Auto" ColumnDefinitions="1.35*,1.1*,1.15*,1.25*,1.05*">
+          <Border Classes="infoCell">
+            <StackPanel Spacing="3">
+              <TextBlock Classes="label" Text="ПОЧТА" />
+              <TextBlock Classes="value" Text="{Binding Email}" />
+            </StackPanel>
+          </Border>
+          <Border Grid.Column="1" Classes="infoCell">
+            <StackPanel Spacing="3">
+              <TextBlock Classes="label" Text="ТЕЛЕФОН" />
+              <TextBlock Classes="value" Text="{Binding Phone}" />
+            </StackPanel>
+          </Border>
+          <Border Grid.Column="2" Classes="infoCell">
+            <StackPanel Spacing="3">
+              <TextBlock Classes="label" Text="БАЛАНС" />
+              <StackPanel Orientation="Horizontal" Spacing="12">
+                <TextBlock Classes="value" Foreground="#FFD565" Text="{Binding GoldBalance, StringFormat=G {0}}" />
+                <TextBlock Classes="value" Foreground="#D7DEE9" Text="{Binding SilverBalance, StringFormat=S {0}}" />
+              </StackPanel>
+            </StackPanel>
+          </Border>
+          <Border Grid.Column="3" Classes="infoCell">
+            <StackPanel Spacing="3">
+              <TextBlock Classes="label" Text="ПОСЛЕДНИЙ ВХОД" />
+              <TextBlock Classes="value" Text="{Binding LastLogin}" />
+            </StackPanel>
+          </Border>
+          <Border Grid.Column="4" Padding="12,9">
+            <StackPanel Spacing="3">
+              <TextBlock Classes="label" Text="ПОСЛЕДНИЙ IP" />
+              <TextBlock Classes="value" Text="{Binding LastIp}" />
+            </StackPanel>
+          </Border>
+
+          <Border
+              Grid.Row="1"
+              Grid.ColumnSpan="5"
+              Padding="12,8"
+              Background="#8A0C121C"
+              BorderBrush="#2F3D52"
+              BorderThickness="0,1,0,0">
+            <StackPanel Orientation="Horizontal" Spacing="26">
+              <StackPanel Orientation="Horizontal" Spacing="7">
+                <TextBlock Classes="label" VerticalAlignment="Center" Text="2FA" />
+                <TextBlock
+                    VerticalAlignment="Center"
+                    FontSize="13"
+                    FontWeight="Bold"
+                    Foreground="{Binding TwoFactorStatusBrush}"
+                    Text="{Binding TwoFactorDisplay}" />
+              </StackPanel>
+              <StackPanel Orientation="Horizontal" Spacing="7">
+                <TextBlock Classes="label" VerticalAlignment="Center" Text="ПРЕМИУМ" />
+                <TextBlock
+                    VerticalAlignment="Center"
+                    FontSize="13"
+                    FontWeight="Bold"
+                    Foreground="{Binding PremiumStatusBrush}"
+                    Text="{Binding PremiumDisplay}" />
+              </StackPanel>
+              <StackPanel Orientation="Horizontal" Spacing="7">
+                <TextBlock Classes="label" VerticalAlignment="Center" Text="ТРАНСМОГРИФИКАЦИЯ" />
+                <TextBlock
+                    VerticalAlignment="Center"
+                    FontSize="13"
+                    FontWeight="Bold"
+                    Foreground="{Binding TransmogrificationStatusBrush}"
+                    Text="{Binding TransmogrificationDisplay}" />
+              </StackPanel>
+              <StackPanel
+                  Orientation="Horizontal"
+                  Spacing="7"
+                  ToolTip.Tip="{Binding Banned}">
+                <TextBlock Classes="label" VerticalAlignment="Center" Text="БАН" />
+                <TextBlock
+                    VerticalAlignment="Center"
+                    FontSize="13"
+                    FontWeight="Bold"
+                    Foreground="{Binding BannedStatusBrush}"
+                    Text="{Binding BannedDisplay}" />
+              </StackPanel>
+              <StackPanel
+                  Orientation="Horizontal"
+                  Spacing="7"
+                  ToolTip.Tip="{Binding Muted}">
+                <TextBlock Classes="label" VerticalAlignment="Center" Text="МУТ" />
+                <TextBlock
+                    VerticalAlignment="Center"
+                    FontSize="13"
+                    FontWeight="Bold"
+                    Foreground="{Binding MutedStatusBrush}"
+                    Text="{Binding MutedDisplay}" />
+              </StackPanel>
+            </StackPanel>
+          </Border>
+        </Grid>
+      </Border>
+
+      <TabControl Grid.Row="2" SelectedIndex="0">
+        <TabItem Header="Ваши персонажи">
+          <Grid Margin="0,12,0,0">
+            <ScrollViewer IsVisible="{Binding HasCharacters}">
+              <ItemsControl ItemsSource="{Binding Characters}">
+                <ItemsControl.ItemsPanel>
+                  <ItemsPanelTemplate>
+                    <WrapPanel Orientation="Horizontal" ItemWidth="250" />
+                  </ItemsPanelTemplate>
+                </ItemsControl.ItemsPanel>
+                <ItemsControl.ItemTemplate>
+                  <DataTemplate x:DataType="model:WebAccountCharacter">
+                    <Border
+                        Width="238"
+                        MinHeight="142"
+                        Margin="0,0,12,12"
+                        Classes="characterCard">
+                      <Grid RowDefinitions="Auto,Auto,Auto,*">
+                        <Grid ColumnDefinitions="*,Auto">
+                          <TextBlock
+                              Foreground="#F3E3C6"
+                              FontSize="18"
+                              FontWeight="Bold"
+                              Text="{Binding Name}"
+                              TextTrimming="CharacterEllipsis" />
+                          <Border
+                              Grid.Column="1"
+                              Padding="7,3"
+                              Background="#253044"
+                              CornerRadius="6">
+                            <TextBlock
+                                Foreground="#E8B45C"
+                                FontSize="12"
+                                FontWeight="Bold"
+                                Text="{Binding Level, StringFormat=ур. {0}}" />
+                          </Border>
+                        </Grid>
+                        <TextBlock
+                            Grid.Row="1"
+                            Margin="0,8,0,0"
+                            Foreground="#A9B5C6"
+                            FontSize="13"
+                            Text="{Binding ClassName}" />
+                        <Grid Grid.Row="2" Margin="0,8,0,0" ColumnDefinitions="*,*">
+                          <StackPanel>
+                            <TextBlock Classes="label" Text="ФРАКЦИЯ" />
+                            <TextBlock Foreground="#DCE3EC" Text="{Binding Faction}" />
+                          </StackPanel>
+                          <StackPanel Grid.Column="1">
+                            <TextBlock Classes="label" Text="РАСА" />
+                            <TextBlock Foreground="#DCE3EC" Text="{Binding Race}" />
+                          </StackPanel>
+                        </Grid>
+                        <TextBlock
+                            Grid.Row="3"
+                            Margin="0,10,0,0"
+                            VerticalAlignment="Bottom"
+                            Foreground="#7F8DA1"
+                            FontSize="12"
+                            Text="{Binding PlayTime, StringFormat=Игровое время: {0}}" />
+                      </Grid>
+                    </Border>
+                  </DataTemplate>
+                </ItemsControl.ItemTemplate>
+              </ItemsControl>
+            </ScrollViewer>
+
+            <Border
+                Padding="22"
+                HorizontalAlignment="Center"
+                VerticalAlignment="Center"
+                Background="#A9111721"
+                CornerRadius="10"
+                IsVisible="{Binding HasNoCharacters}">
+              <TextBlock
+                  Foreground="#8F9DB0"
+                  FontSize="15"
+                  Text="На выбранном игровом мире персонажей нет." />
+            </Border>
+          </Grid>
+        </TabItem>
+      </TabControl>
+
+      <Border
+          Grid.RowSpan="3"
+          Background="#8A090D14"
+          IsVisible="{Binding IsBusy}">
+        <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="10">
+          <ProgressBar Width="230" IsIndeterminate="True" />
+          <TextBlock Foreground="#D7DEE9" Text="Переключение игрового мира…" />
+        </StackPanel>
+      </Border>
+
+      <Border
+          Grid.Row="2"
+          Padding="10"
+          VerticalAlignment="Bottom"
+          Background="#D94A1D24"
+          BorderBrush="#C86E3D4A"
+          BorderThickness="1"
+          CornerRadius="8"
+          IsVisible="{Binding HasError}">
+        <TextBlock Foreground="#FFD5D9" Text="{Binding ErrorText}" TextWrapping="Wrap" />
+      </Border>
+    </Grid>
+  </Grid>
+</Window>

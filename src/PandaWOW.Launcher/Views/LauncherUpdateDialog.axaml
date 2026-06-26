@@ -1,0 +1,70 @@
+<Window
+    x:Class="PandaWOW.Launcher.Views.LauncherUpdateDialog"
+    x:DataType="vm:LauncherUpdateDialogViewModel"
+    xmlns="https://github.com/avaloniaui"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:vm="using:PandaWOW.Launcher.ViewModels"
+    Title="{Binding Text.LauncherUpdateTitle}"
+    Width="560"
+    SizeToContent="Height"
+    CanResize="False"
+    WindowStartupLocation="CenterOwner"
+    Background="#121722"
+    ShowInTaskbar="False">
+
+  <Border
+      Margin="24"
+      Padding="24"
+      Background="#E1141924"
+      BorderBrush="#2CFFFFFF"
+      BorderThickness="1"
+      CornerRadius="8">
+    <StackPanel Spacing="18">
+      <TextBlock
+          Classes="settingsTitle"
+          Text="{Binding Text.LauncherUpdateTitle}" />
+      <TextBlock
+          Classes="muted"
+          Text="{Binding Prompt}"
+          TextWrapping="Wrap" />
+      <TextBlock
+          Foreground="#F5C36E"
+          FontSize="18"
+          FontWeight="Bold"
+          Text="{Binding Version}" />
+      <TextBlock
+          Classes="settingsLabel"
+          Text="{Binding Text.LauncherUpdateDescription}" />
+      <Border
+          Padding="12"
+          MaxHeight="240"
+          Background="#7A0D111A"
+          BorderBrush="#24FFFFFF"
+          BorderThickness="1"
+          CornerRadius="6">
+        <ScrollViewer
+            HorizontalScrollBarVisibility="Disabled"
+            VerticalScrollBarVisibility="Auto">
+          <TextBlock
+              Classes="muted"
+              Text="{Binding Description}"
+              TextWrapping="Wrap" />
+        </ScrollViewer>
+      </Border>
+      <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="10">
+        <Button
+            Grid.Column="1"
+            Classes="outline"
+            Command="{Binding SkipCommand}"
+            Content="{Binding Text.SkipLauncherUpdate}"
+            MinWidth="150" />
+        <Button
+            Grid.Column="2"
+            Classes="settingsSave"
+            Command="{Binding UpdateCommand}"
+            Content="{Binding Text.UpdateLauncherNow}"
+            MinWidth="150" />
+      </Grid>
+    </StackPanel>
+  </Border>
+</Window>
