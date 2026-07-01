@@ -63,6 +63,11 @@ public sealed class LauncherText(IReadOnlyDictionary<string, string> values)
     public string CancelOperation => Get(nameof(CancelOperation));
     public string PleaseWait => Get(nameof(PleaseWait));
     public string AttentionRequired => Get(nameof(AttentionRequired));
+    public string ErrorLogTitle => Get(nameof(ErrorLogTitle));
+    public string ErrorLogHint => Get(nameof(ErrorLogHint));
+    public string ErrorLogMore => Get(nameof(ErrorLogMore));
+    public string CopyErrorLog => Get(nameof(CopyErrorLog));
+    public string CloseErrorLog => Get(nameof(CloseErrorLog));
     public string Error => Get(nameof(Error));
     public string OperationCancelled => Get(nameof(OperationCancelled));
     public string GameRunning => Get(nameof(GameRunning));

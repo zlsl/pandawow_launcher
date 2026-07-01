@@ -37,9 +37,11 @@ public sealed class LauncherApiClient : ILauncherApiClient, IDisposable
         string gameLanguage,
         CancellationToken cancellationToken = default)
     {
-        Exception? lastError = null;
-        foreach (var index in GetHostOrder())
+        var hostOrder = GetHostOrder().ToArray();
+        var attemptErrors = new List<Exception>();
+        for (var attempt = 0; attempt < hostOrder.Length; attempt++)
         {
+            var index = hostOrder[attempt];
             var host = _options.Hosts[index];
             var uri = BuildUri(
                 host,
@@ -48,6 +50,9 @@ public sealed class LauncherApiClient : ILauncherApiClient, IDisposable
                 ("gameLang", gameLanguage),
                 ("api_key", _options.ApiKey));
 
+            OperationDiagnosticsSession.Record(
+                "API",
+                $"Попытка {attempt + 1}/{hostOrder.Length}: GET {LauncherLog.SafeUri(uri)}");
             try
             {
                 LauncherLog.Info(
@@ -59,6 +64,9 @@ public sealed class LauncherApiClient : ILauncherApiClient, IDisposable
                     cancellationToken);
                 var files = NormalizeFiles(dto).ToArray();
                 _preferredHostIndex = index;
+                OperationDiagnosticsSession.Record(
+                    "API",
+                    $"Manifest получен с {host}. Files={files.Length}, News={dto.News.Count}.");
                 LauncherLog.Info(
                     "API",
                     $"Manifest loaded from {host}. Files={files.Length}, News={dto.News.Count}.");
@@ -70,17 +78,21 @@ public sealed class LauncherApiClient : ILauncherApiClient, IDisposable
                 or JsonException
                 or FormatException)
             {
+                OperationDiagnosticsSession.Record(
+                    "API",
+                    $"Хост {host} недоступен",
+                    error);
                 LauncherLog.Error(
                     "API",
                     $"Manifest request failed for host {host}.",
                     error);
-                lastError = error;
+                attemptErrors.Add(error);
             }
         }
 
-        throw new HttpRequestException(
+        throw new AggregateException(
             "Все API-хосты PandaWOW недоступны или вернули некорректный manifest.",
-            lastError);
+            attemptErrors);
     }
 
     public async Task<IReadOnlyList<LauncherNewsDto>> GetNewsAsync(

@@ -13,7 +13,7 @@ internal static class LuaSavedVariableReader
     public const string NotesVariableName = "PandaWOWBridgeNotes";
 
     public static string ReadPayload(string filePath) =>
-        ReadVariable(filePath, PayloadVariableName);
+        LuaTableJsonConverter.ToJson(ReadVariable(filePath, PayloadVariableName));
 
     public static string? TryReadNotes(string filePath)
     {
@@ -92,7 +92,12 @@ internal static class LuaSavedVariableReader
             return ReadLongString(lua, ref index);
         }
 
-        throw new InvalidDataException("Unsupported SavedVariables string format.");
+        if (lua[index] == '{')
+        {
+            return ReadTable(lua, ref index);
+        }
+
+        throw new InvalidDataException("Unsupported SavedVariables value format.");
     }
 
     private static string ReadQuotedString(string text, ref int index)
@@ -207,5 +212,56 @@ internal static class LuaSavedVariableReader
     private static void SkipWhitespace(string text, ref int index)
     {
         while (index < text.Length && char.IsWhiteSpace(text[index])) index++;
+    }
+
+    private static string ReadTable(string text, ref int index)
+    {
+        var start = index;
+        var depth = 0;
+        while (index < text.Length)
+        {
+            var character = text[index];
+            if (character is '"' or '\'')
+            {
+                _ = ReadQuotedString(text, ref index);
+                continue;
+            }
+            if (character == '[' && IsLongStringStart(text, index))
+            {
+                _ = ReadLongString(text, ref index);
+                continue;
+            }
+            if (character == '{')
+            {
+                depth++;
+                index++;
+                continue;
+            }
+            if (character == '}')
+            {
+                depth--;
+                index++;
+                if (depth == 0)
+                {
+                    return text[start..index];
+                }
+                continue;
+            }
+            index++;
+        }
+
+        throw new InvalidDataException("Unterminated Lua table.");
+    }
+
+    private static bool IsLongStringStart(string text, int index)
+    {
+        if (index >= text.Length || text[index] != '[')
+        {
+            return false;
+        }
+
+        index++;
+        while (index < text.Length && text[index] == '=') index++;
+        return index < text.Length && text[index] == '[';
     }
 }

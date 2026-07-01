@@ -59,7 +59,9 @@ public sealed record LauncherProgress(
     int? TotalFiles = null,
     double? BytesPerSecond = null,
     long? ProcessedBytes = null,
-    long? TotalBytes = null);
+    long? TotalBytes = null,
+    long? CurrentFileProcessedBytes = null,
+    long? CurrentFileTotalBytes = null);
 
 public sealed record WineUpdateStatus(
     string InstalledVersion,

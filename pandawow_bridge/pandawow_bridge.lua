@@ -1,22 +1,16 @@
 local ADDON_NAME = ...
 local SCHEMA_VERSION = 1
-local SAVE_DELAY = 1.0
 local SCAN_FRAME_BUDGET_MS = 1.5
 local frame = CreateFrame("Frame")
 local dirty = false
-local elapsed = 0
 local bankOpen = false
 local lastBank = nil
 local lastBankCapturedAt = nil
 local guildBankOpen = false
 local guildBankQueryTab = nil
 local guildBankQueryLogTab = nil
-local guildBankQueryElapsed = 0
-local guildBankCaptureDelay = nil
 local lastGuildBank = nil
 local lastGuildBankCapturedAt = nil
-local guildBankScanStartedThisSession = false
-local guildBankScannedThisSession = false
 local lastGuild = nil
 local lastInventory = nil
 local lastFriends = nil
@@ -46,6 +40,30 @@ local sessionInitialized = false
 local suppressQuestEventsUntil = 0
 local itemTooltip = CreateFrame("GameTooltip", "PandaWOWBridgeItemTooltip", UIParent, "GameTooltipTemplate")
 itemTooltip:SetOwner(UIParent, "ANCHOR_NONE")
+
+local function BridgeTimestamp()
+    local clock = date and date("%H:%M:%S") or "?"
+    local uptime = GetTime and string.format("%.3f", GetTime()) or "?"
+    return clock .. " +" .. uptime
+end
+
+local function BridgeDebug(block, message)
+    local line = "|cff66ccff[PandaWOW Bridge debug]|r "
+        .. BridgeTimestamp() .. " |cffffff00" .. tostring(block) .. "|r"
+    if message and message ~= "" then
+        line = line .. " - " .. tostring(message)
+    end
+    if DEFAULT_CHAT_FRAME and DEFAULT_CHAT_FRAME.AddMessage then
+        DEFAULT_CHAT_FRAME:AddMessage(line)
+    elseif print then
+        print(line)
+    end
+end
+
+local function MarkDirty(block, message)
+    dirty = true
+    BridgeDebug(block or "dirty", message or "snapshot queued for logout")
+end
 
 local function ProfileMilliseconds()
     if debugprofilestop then return debugprofilestop() end
@@ -78,191 +96,6 @@ local itemUpgrades = {
     [535] = { 1, 3, 15 }, [536] = { 2, 3, 30 },
     [537] = { 3, 3, 45 }, [538] = { 0, 3, 0 }
 }
-
-local function JsonEscape(value)
-    return value:gsub('[%z\1-\31\\"]', function(char)
-        local escapes = {
-            ['"'] = '\\"', ['\\'] = '\\\\', ['\b'] = '\\b',
-            ['\f'] = '\\f', ['\n'] = '\\n', ['\r'] = '\\r', ['\t'] = '\\t'
-        }
-        return escapes[char] or string.format("\\u%04x", char:byte())
-    end)
-end
-
-local function IsArray(value)
-    local count = 0
-    local maximum = 0
-    for key in pairs(value) do
-        if type(key) ~= "number" or key < 1 or key % 1 ~= 0 then
-            return false, 0
-        end
-        count = count + 1
-        if key > maximum then maximum = key end
-    end
-    return maximum == count, maximum
-end
-
-local function EncodeJson(value, seen)
-    local valueType = type(value)
-    if valueType == "nil" then return "null" end
-    if valueType == "boolean" then return value and "true" or "false" end
-    if valueType == "number" then
-        if value ~= value or value == math.huge or value == -math.huge then
-            return "null"
-        end
-        return tostring(value)
-    end
-    if valueType == "string" then return '"' .. JsonEscape(value) .. '"' end
-    if valueType ~= "table" then return "null" end
-
-    seen = seen or {}
-    if seen[value] then return "null" end
-    seen[value] = true
-
-    local array, length = IsArray(value)
-    local parts = {}
-    if array then
-        for index = 1, length do
-            parts[#parts + 1] = EncodeJson(value[index], seen)
-        end
-        seen[value] = nil
-        return "[" .. table.concat(parts, ",") .. "]"
-    end
-
-    local keys = {}
-    for key in pairs(value) do
-        if type(key) == "string" then keys[#keys + 1] = key end
-    end
-    table.sort(keys)
-    for _, key in ipairs(keys) do
-        parts[#parts + 1] = EncodeJson(key, seen) .. ":" .. EncodeJson(value[key], seen)
-    end
-    seen[value] = nil
-    return "{" .. table.concat(parts, ",") .. "}"
-end
-
-local function SkipJsonWhitespace(text, index)
-    while index <= #text do
-        local char = text:sub(index, index)
-        if char ~= " " and char ~= "\t" and char ~= "\n" and char ~= "\r" then
-            break
-        end
-        index = index + 1
-    end
-    return index
-end
-
-local function Utf8FromCodePoint(code)
-    if not code or code < 0 then return "" end
-    if code < 0x80 then return string.char(code) end
-    if code < 0x800 then
-        return string.char(
-            0xC0 + math.floor(code / 0x40),
-            0x80 + (code % 0x40))
-    end
-    if code < 0x10000 then
-        return string.char(
-            0xE0 + math.floor(code / 0x1000),
-            0x80 + math.floor(code / 0x40) % 0x40,
-            0x80 + (code % 0x40))
-    end
-    return "?"
-end
-
-local function DecodeJsonString(text, index)
-    index = index + 1
-    local parts = {}
-    while index <= #text do
-        local char = text:sub(index, index)
-        if char == '"' then return table.concat(parts), index + 1 end
-        if char == "\\" then
-            index = index + 1
-            if index > #text then break end
-            local escaped = text:sub(index, index)
-            if escaped == "u" then
-                local hex = text:sub(index + 1, index + 4)
-                if #hex == 4 and hex:match("^[0-9a-fA-F]+$") then
-                    index = index + 4
-                    parts[#parts + 1] = Utf8FromCodePoint(tonumber(hex, 16))
-                else
-                    parts[#parts + 1] = "u"
-                end
-            else
-                local map = {
-                    n = "\n", r = "\r", t = "\t", b = "\b", f = "\f",
-                    ['"'] = '"', ['\\'] = "\\"
-                }
-                parts[#parts + 1] = map[escaped] or escaped
-            end
-        else
-            parts[#parts + 1] = char
-        end
-        index = index + 1
-    end
-    return nil, index
-end
-
-local function DecodeJsonNumber(text, index)
-    local start = index
-    while index <= #text and text:sub(index, index):match("[%d%+%-%.eE]") do
-        index = index + 1
-    end
-    return tonumber(text:sub(start, index - 1)), index
-end
-
-local DecodeJsonValue
-DecodeJsonValue = function(text, index)
-    index = SkipJsonWhitespace(text, index)
-    if index > #text then return nil, index end
-    local char = text:sub(index, index)
-    if char == '"' then return DecodeJsonString(text, index) end
-    if char == "{" then
-        local object = {}
-        index = SkipJsonWhitespace(text, index + 1)
-        if text:sub(index, index) == "}" then return object, index + 1 end
-        while index <= #text do
-            local key
-            key, index = DecodeJsonString(text, index)
-            if key == nil then return nil, index end
-            index = SkipJsonWhitespace(text, index)
-            if text:sub(index, index) ~= ":" then return nil, index end
-            local value
-            value, index = DecodeJsonValue(text, index + 1)
-            object[key] = value
-            index = SkipJsonWhitespace(text, index)
-            local separator = text:sub(index, index)
-            if separator == "}" then return object, index + 1 end
-            if separator ~= "," then return nil, index end
-            index = SkipJsonWhitespace(text, index + 1)
-        end
-        return nil, index
-    end
-    if char == "[" then
-        local array = {}
-        index = SkipJsonWhitespace(text, index + 1)
-        if text:sub(index, index) == "]" then return array, index + 1 end
-        while index <= #text do
-            local value
-            value, index = DecodeJsonValue(text, index)
-            array[#array + 1] = value
-            index = SkipJsonWhitespace(text, index)
-            local separator = text:sub(index, index)
-            if separator == "]" then return array, index + 1 end
-            if separator ~= "," then return nil, index end
-            index = index + 1
-        end
-        return nil, index
-    end
-    if text:sub(index, index + 3) == "true" then return true, index + 4 end
-    if text:sub(index, index + 4) == "false" then return false, index + 5 end
-    if text:sub(index, index + 3) == "null" then return nil, index + 4 end
-    return DecodeJsonNumber(text, index)
-end
-
-local function DecodeJson(text)
-    if type(text) ~= "string" or text == "" then return nil end
-    return DecodeJsonValue(text, 1)
-end
 
 local function SplitItemString(value)
     local result = {}
@@ -809,9 +642,10 @@ local function BeginGuildScan()
     if not guildName then
         guildScanTask = nil
         lastGuild = nil
-        dirty = true
+        MarkDirty("guild-scan", "no guild, cached guild snapshot cleared")
         return
     end
+    BridgeDebug("guild-scan", "started for " .. tostring(guildName))
 
     local ranks = {}
     if GuildControlGetNumRanks and GuildControlGetRankName then
@@ -917,6 +751,10 @@ local function ProcessGuildScan()
         -- Never replace a complete cached roster with a transient partial
         -- server response.
         if #task.snapshot.members < task.total then
+            BridgeDebug(
+                "guild-scan",
+                "partial roster " .. tostring(#task.snapshot.members)
+                    .. "/" .. tostring(task.total) .. ", retry scheduled")
             guildScanTask = nil
             if GuildRoster then
                 guildRosterResponsePending = true
@@ -929,7 +767,10 @@ local function ProcessGuildScan()
         task.snapshot.capturedAt = time()
         lastGuild = task.snapshot
         guildScanTask = nil
-        dirty = true
+        MarkDirty(
+            "guild-scan",
+            "finished, members=" .. tostring(#task.snapshot.members)
+                .. ", events=" .. tostring(#task.snapshot.events))
     else
         task.nextAt = 0
     end
@@ -982,6 +823,7 @@ end
 local function CaptureGuildBankSnapshot()
     local guildName = GetGuildInfo("player")
     if not guildName or not GetNumGuildBankTabs then return end
+    BridgeDebug("guild-bank", "snapshot capture started for " .. tostring(guildName))
     local result = {
         guildName = guildName,
         realm = GetRealmName(),
@@ -1031,6 +873,10 @@ local function CaptureGuildBankSnapshot()
         index = 1,
         nextAt = 0
     }
+    BridgeDebug(
+        "guild-bank",
+        "queued item scan, tabs=" .. tostring(tabCount)
+            .. ", items=" .. tostring(#positions))
 end
 
 local function ProcessGuildBankScan()
@@ -1057,12 +903,15 @@ local function ProcessGuildBankScan()
     lastGuildBank = task.snapshot
     lastGuildBankCapturedAt = time()
     guildBankScanTask = nil
-    guildBankScannedThisSession = true
-    dirty = true
+    MarkDirty(
+        "guild-bank",
+        "finished, tabs=" .. tostring(#task.snapshot.tabs)
+            .. ", events=" .. tostring(#task.snapshot.events))
 end
 
 local function BeginPersonalBankScan()
     if not bankOpen then return end
+    BridgeDebug("personal-bank", "scan started")
     local positions = {}
     positions[#positions + 1] = { bag = BANK_CONTAINER or -1 }
     for bag = (NUM_BAG_SLOTS or 4) + 1,
@@ -1092,6 +941,7 @@ local function BeginPersonalBankScan()
         index = 1,
         nextAt = 0
     }
+    BridgeDebug("personal-bank", "queued item scan, slots=" .. tostring(#slots))
 end
 
 local function ProcessPersonalBankScan()
@@ -1116,7 +966,7 @@ local function ProcessPersonalBankScan()
         lastBank = task.items
         lastBankCapturedAt = time()
         personalBankScanTask = nil
-        dirty = true
+        MarkDirty("personal-bank", "finished, items=" .. tostring(#task.items))
     else
         task.nextAt = 0
     end
@@ -1125,7 +975,7 @@ end
 local function BeginGuildBankLogQueries()
     local tabCount = GetNumGuildBankTabs and GetNumGuildBankTabs() or 0
     guildBankQueryLogTab = 1
-    guildBankQueryElapsed = 0
+    BridgeDebug("guild-bank-log", "queries started, tabs=" .. tostring(tabCount))
     if tabCount == 0 then
         CaptureGuildBankSnapshot()
         guildBankQueryLogTab = nil
@@ -1457,12 +1307,11 @@ end
 
 local function LoadPvpQueue()
     pvpEvents = {}
-    if type(PandaWOWBridgePayload) ~= "string" or PandaWOWBridgePayload == "" then
+    if type(PandaWOWBridgePayload) ~= "table" then
         return
     end
-    local decoded = DecodeJson(PandaWOWBridgePayload)
-    if type(decoded) == "table" and type(decoded.pvpEvents) == "table" then
-        pvpEvents = decoded.pvpEvents
+    if type(PandaWOWBridgePayload.pvpEvents) == "table" then
+        pvpEvents = PandaWOWBridgePayload.pvpEvents
     end
 end
 
@@ -1515,7 +1364,10 @@ local function AddPvpEvent(kind, opponentGuid, opponentName)
         instanceName = location.instanceName,
         instanceType = location.instanceType
     }
-    dirty = true
+    MarkDirty(
+        "pvp",
+        tostring(kind) .. " recorded for "
+            .. tostring(displayName or opponentGuid or "unknown"))
 end
 
 local pvpDamageEvents = {
@@ -1581,12 +1433,22 @@ local function CharacterKey()
 end
 
 local function RefreshSessionCache(scheduleGuildScan)
+    BridgeDebug(
+        "session-cache",
+        "refresh started, guildScan=" .. tostring(scheduleGuildScan == true))
     lastInventory = ScanContainers(0, NUM_BAG_SLOTS or 4)
     lastFriends = ScanFriends()
     lastIgnores = ScanIgnores()
     lastQuests = ScanQuests()
     lastReputations = ScanReputations()
     if scheduleGuildScan then BeginGuildScan() end
+    BridgeDebug(
+        "session-cache",
+        "refresh finished, inventory=" .. tostring(#lastInventory)
+            .. ", friends=" .. tostring(#lastFriends)
+            .. ", ignores=" .. tostring(#lastIgnores)
+            .. ", quests=" .. tostring(#lastQuests)
+            .. ", reputations=" .. tostring(#lastReputations))
 end
 
 local function CalendarEventIdentity(title, calendarType, eventType, texture)
@@ -1802,10 +1664,14 @@ local function SameCharacter(left, right)
 end
 
 local function SaveSnapshot()
-    if not sessionInitialized or not UnitExists("player") then return end
+    if not sessionInitialized or not UnitExists("player") then
+        BridgeDebug("save-snapshot", "skipped, session is not ready")
+        return
+    end
+    BridgeDebug("save-snapshot", "started")
     local previous
-    if type(PandaWOWBridgePayload) == "string" and PandaWOWBridgePayload ~= "" then
-        previous = DecodeJson(PandaWOWBridgePayload)
+    if type(PandaWOWBridgePayload) == "table" then
+        previous = PandaWOWBridgePayload
     end
     local root = {
         schemaVersion = SCHEMA_VERSION,
@@ -1829,8 +1695,13 @@ local function SaveSnapshot()
         end
     end
     root.characters[#root.characters + 1] = character
-    PandaWOWBridgePayload = EncodeJson(root)
+    PandaWOWBridgePayload = root
     dirty = false
+    BridgeDebug(
+        "save-snapshot",
+        "finished, characters=" .. tostring(#root.characters)
+            .. ", pvpEvents=" .. tostring(#pvpEvents)
+            .. ", calendarEvents=" .. tostring(#(lastCalendarEvents or {})))
 end
 
 local events = {
@@ -1857,54 +1728,41 @@ end
 frame:SetScript("OnEvent", function(_, event, ...)
     local arg1 = ...
     if event == "BANKFRAME_OPENED" then
+        BridgeDebug("event:" .. event, "personal bank update scheduled")
         bankOpen = true
         personalBankScanTask = nil
         personalBankScanDelay = 0.25
-        dirty = true
+        MarkDirty("event:" .. event, "bank open state changed")
     elseif event == "BANKFRAME_CLOSED" then
+        BridgeDebug("event:" .. event, "personal bank closing, snapshot deferred")
         if personalBankScanDelay and not personalBankScanTask then
             BeginPersonalBankScan()
         end
         bankOpen = false
         personalBankScanDelay = nil
-        SaveSnapshot()
+        MarkDirty("event:" .. event, "bank cache updated, save deferred to logout")
     elseif event == "GUILDBANKFRAME_OPENED" then
+        BridgeDebug("event:" .. event, "guild bank update started")
         guildBankOpen = true
-        if not guildBankScanStartedThisSession then
-            guildBankScanStartedThisSession = true
-            guildBankQueryTab = 1
-            guildBankQueryElapsed = 0
-            guildBankCaptureDelay = nil
-        end
+        guildBankQueryTab = 1
+        guildBankQueryLogTab = nil
+        guildBankScanTask = nil
     elseif event == "GUILDBANKBAGSLOTS_CHANGED"
         or event == "GUILDBANK_UPDATE_TABS"
         or event == "GUILDBANKLOG_UPDATE"
         or event == "GUILDBANK_UPDATE_MONEY" then
-        -- QueryGuildBankTab may emit several events per tab. Scanning every
-        -- event would repeatedly walk all 98 slots of every vault.
-        if guildBankOpen
-            and not guildBankScannedThisSession
-            and not guildBankQueryTab
-            and not guildBankQueryLogTab
-            and not guildBankScanTask then
-            guildBankCaptureDelay = 0.75
-        end
+        BridgeDebug("event:" .. event, "guild bank update event received")
     elseif event == "GUILDBANKFRAME_CLOSED" then
-        if not guildBankScannedThisSession and not guildBankScanTask then
-            if guildBankQueryTab or guildBankQueryLogTab then
-                -- The server query did not finish. Allow one fresh attempt on
-                -- the next opening instead of saving an incomplete vault.
-                guildBankScanStartedThisSession = false
-            elseif guildBankScanStartedThisSession then
-                CaptureGuildBankSnapshot()
-            end
+        BridgeDebug("event:" .. event, "guild bank closing, snapshot deferred")
+        if guildBankQueryTab or guildBankQueryLogTab then
+            BridgeDebug("guild-bank", "server query incomplete, next open will rescan")
         end
         guildBankOpen = false
         guildBankQueryTab = nil
         guildBankQueryLogTab = nil
-        guildBankCaptureDelay = nil
-        SaveSnapshot()
+        MarkDirty("event:" .. event, "guild bank cache updated, save deferred to logout")
     elseif event == "PLAYER_LOGIN" then
+        BridgeDebug("event:" .. event, "initial character update started")
         -- Heavy scans only on login/logout. Request roster/log/friends once here;
         -- do not call GuildRoster inside ScanGuild (causes roster update loop).
         guildRosterResponsePending = GuildRoster ~= nil
@@ -1920,48 +1778,56 @@ frame:SetScript("OnEvent", function(_, event, ...)
         lastCalendarCapturedAt = time()
         calendarRescanDelay = 2.0
         sessionInitialized = true
-        dirty = true
+        MarkDirty("event:" .. event, "initial snapshot queued")
     elseif event == "FRIENDLIST_UPDATE" then
         if friendsResponsePending then
             friendsResponsePending = false
             lastFriends = ScanFriends()
-            dirty = true
+            MarkDirty("friends", "friend list refreshed, count=" .. tostring(#lastFriends))
         end
     elseif event == "IGNORELIST_UPDATE" then
         lastIgnores = ScanIgnores()
-        dirty = true
+        MarkDirty("ignores", "ignore list refreshed, count=" .. tostring(#lastIgnores))
     elseif event == "GUILD_ROSTER_UPDATE" then
         if guildRosterResponsePending then
             guildRosterResponsePending = false
             guildRefreshDelay = 0.75
+            BridgeDebug("guild-roster", "roster response received, scan delayed")
         end
     elseif event == "GUILD_EVENT_LOG_UPDATE" then
         if guildEventResponsePending then
             guildEventResponsePending = false
             guildRefreshDelay = 0.75
+            BridgeDebug("guild-events", "event log response received, scan delayed")
         end
     elseif event == "TIME_PLAYED_MSG" then
         local totalTime, levelTime = ...
         lastTotalTimePlayed = tonumber(totalTime)
         lastLevelTimePlayed = tonumber(levelTime)
-        dirty = true
+        MarkDirty(
+            "time-played",
+            "total=" .. tostring(lastTotalTimePlayed)
+                .. ", level=" .. tostring(lastLevelTimePlayed))
     elseif event == "SKILL_LINES_CHANGED" or event == "TRADE_SKILL_UPDATE" then
-        dirty = true
+        MarkDirty("professions", "update event=" .. tostring(event))
     elseif event == "COMBAT_LOG_EVENT_UNFILTERED" then
         HandlePvpCombatLog(...)
     elseif event == "PLAYER_DEAD" then
+        BridgeDebug("event:" .. event, "death handler triggered")
         RecordPvpDeath(nil, nil)
         pvpFirstAttacks = {}
     elseif event == "PLAYER_ALIVE" or event == "PLAYER_UNGHOST" then
+        BridgeDebug("event:" .. event, "pvp death state reset")
         pvpDeathRecorded = false
         pvpLastAttacker = nil
     elseif event == "PLAYER_LOGOUT" then
+        BridgeDebug("event:" .. event, "final refresh and save started")
         -- Do not begin asynchronous work while the client is shutting down.
         -- Cached bank/guild data was already updated by their chunked scans.
         RefreshSessionCache(false)
         SaveSnapshot()
     elseif event ~= "ADDON_LOADED" or arg1 == ADDON_NAME then
-        dirty = true
+        MarkDirty("event:" .. tostring(event), "generic snapshot update queued")
     end
 end)
 
@@ -1971,6 +1837,7 @@ frame:SetScript("OnUpdate", function(_, delta)
         guildRefreshDelay = guildRefreshDelay - delta
         if guildRefreshDelay <= 0 then
             guildRefreshDelay = nil
+            BridgeDebug("guild-refresh-delay", "delay elapsed, guild scan begins")
             BeginGuildScan()
         end
     end
@@ -1991,63 +1858,42 @@ frame:SetScript("OnUpdate", function(_, delta)
     if calendarRescanDelay then
         calendarRescanDelay = calendarRescanDelay - delta
         if calendarRescanDelay <= 0 then
+            BridgeDebug("calendar", "delayed rescan started")
             lastCalendarEvents = ScanCalendarEvents()
             lastCalendarCapturedAt = time()
             calendarRescanDelay = nil
-            dirty = true
+            MarkDirty(
+                "calendar",
+                "delayed rescan finished, events="
+                    .. tostring(#(lastCalendarEvents or {})))
         end
     end
     if guildBankOpen and guildBankQueryTab then
-        guildBankQueryElapsed = guildBankQueryElapsed + delta
-        if guildBankQueryElapsed >= 0.45 then
-            guildBankQueryElapsed = 0
-            local tabCount = GetNumGuildBankTabs and GetNumGuildBankTabs() or 0
-            local requestedTab = false
-            while guildBankQueryTab <= tabCount do
-                local _, _, isViewable = GetGuildBankTabInfo(guildBankQueryTab)
-                local current = guildBankQueryTab
-                guildBankQueryTab = guildBankQueryTab + 1
-                if isViewable == true or isViewable == 1 then
-                    if QueryGuildBankTab then pcall(QueryGuildBankTab, current) end
-                    requestedTab = true
-                    break
-                end
-            end
-            if guildBankQueryTab > tabCount and not requestedTab then
-                guildBankQueryTab = nil
-                BeginGuildBankLogQueries()
+        local tabCount = GetNumGuildBankTabs and GetNumGuildBankTabs() or 0
+        while guildBankQueryTab <= tabCount do
+            local _, _, isViewable = GetGuildBankTabInfo(guildBankQueryTab)
+            local current = guildBankQueryTab
+            guildBankQueryTab = guildBankQueryTab + 1
+            if isViewable == true or isViewable == 1 then
+                BridgeDebug("guild-bank-query", "request tab " .. tostring(current))
+                if QueryGuildBankTab then pcall(QueryGuildBankTab, current) end
             end
         end
+        guildBankQueryTab = nil
+        BeginGuildBankLogQueries()
     elseif guildBankOpen and guildBankQueryLogTab then
-        guildBankQueryElapsed = guildBankQueryElapsed + delta
-        if guildBankQueryElapsed >= 0.45 then
-            guildBankQueryElapsed = 0
-            local tabCount = GetNumGuildBankTabs and GetNumGuildBankTabs() or 0
+        local tabCount = GetNumGuildBankTabs and GetNumGuildBankTabs() or 0
+        while guildBankQueryLogTab <= tabCount + 1 do
             local logTab = guildBankQueryLogTab
+            BridgeDebug("guild-bank-log", "request tab " .. tostring(logTab))
             if QueryGuildBankLog then pcall(QueryGuildBankLog, logTab) end
             guildBankQueryLogTab = logTab + 1
-            if guildBankQueryLogTab > tabCount + 1 then
-                guildBankQueryLogTab = nil
-                -- The final guild-bank log response is asynchronous too.
-                guildBankCaptureDelay = 0.75
-            end
         end
-    end
-    if guildBankOpen and guildBankCaptureDelay then
-        guildBankCaptureDelay = guildBankCaptureDelay - delta
-        if guildBankCaptureDelay <= 0 then
-            guildBankCaptureDelay = nil
-            CaptureGuildBankSnapshot()
-        end
+        guildBankQueryLogTab = nil
+        CaptureGuildBankSnapshot()
     end
     if guildBankScanTask
         and now >= (guildBankScanTask.nextAt or 0) then
         ProcessGuildBankScan()
-    end
-    if not dirty then return end
-    elapsed = elapsed + delta
-    if elapsed >= SAVE_DELAY then
-        elapsed = 0
-        SaveSnapshot()
     end
 end)

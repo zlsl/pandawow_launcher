@@ -1,4 +1,5 @@
 using System.Collections.ObjectModel;
+using System.Globalization;
 using System.Windows.Input;
 using Avalonia.Controls;
 using Avalonia.Media.Imaging;
@@ -42,12 +43,17 @@ public sealed class MainWindowViewModel : ViewModelBase
     private readonly WebAccountRealmDialogService _webAccountRealmDialogService;
     private readonly LauncherUpdateService _launcherUpdateService;
     private readonly LauncherUpdateDialogService _launcherUpdateDialogService;
+    private readonly OperationLogDialogService _operationLogDialogService;
     private Window? _ownerWindow;
     private string _launcherLanguage;
     private string _statusText = string.Empty;
     private string _statusDetail = string.Empty;
     private ClientState _clientState = ClientState.Unknown;
     private double _progress;
+    private string _progressSummary = string.Empty;
+    private double _fileProgress;
+    private string _fileProgressSummary = string.Empty;
+    private bool _hasFileProgress;
     private bool _isBusy;
     private bool _showStatus;
     private bool _initialized;
@@ -80,6 +86,7 @@ public sealed class MainWindowViewModel : ViewModelBase
     private bool _isGameRunning;
     private bool _suppressSelectionPersistence;
     private bool _isAccountMenuOpen;
+    private string _lastErrorReport = string.Empty;
 
     public MainWindowViewModel(
         IPlatformService platformService,
@@ -102,7 +109,8 @@ public sealed class MainWindowViewModel : ViewModelBase
         WebAccountWindowService webAccountWindowService,
         WebAccountRealmDialogService webAccountRealmDialogService,
         LauncherUpdateService launcherUpdateService,
-        LauncherUpdateDialogService launcherUpdateDialogService)
+        LauncherUpdateDialogService launcherUpdateDialogService,
+        OperationLogDialogService operationLogDialogService)
     {
         _platformService = platformService;
         _launcherService = launcherService;
@@ -125,6 +133,7 @@ public sealed class MainWindowViewModel : ViewModelBase
         _webAccountRealmDialogService = webAccountRealmDialogService;
         _launcherUpdateService = launcherUpdateService;
         _launcherUpdateDialogService = launcherUpdateDialogService;
+        _operationLogDialogService = operationLogDialogService;
         _gameProcessService.ProcessChanged += OnGameProcessChanged;
         _launcherLanguage = runtimeOptions.LauncherLanguage;
         _text = LocalizationCatalog.GetText(_launcherLanguage);
@@ -196,6 +205,9 @@ public sealed class MainWindowViewModel : ViewModelBase
         CancelOperationCommand = new RelayCommand(
             _ => _operationCancellation?.Cancel(),
             _ => IsBusy);
+        ShowErrorDetailsCommand = new AsyncRelayCommand(
+            ShowErrorDetailsAsync,
+            () => HasErrorDetails);
     }
 
     public ObservableCollection<NewsItem> News { get; }
@@ -486,6 +498,26 @@ public sealed class MainWindowViewModel : ViewModelBase
         private set => SetProperty(ref _progress, value);
     }
 
+    public string ProgressSummary
+    {
+        get => _progressSummary;
+        private set => SetProperty(ref _progressSummary, value);
+    }
+
+    public double FileProgress
+    {
+        get => _fileProgress;
+        private set => SetProperty(ref _fileProgress, value);
+    }
+
+    public string FileProgressSummary
+    {
+        get => _fileProgressSummary;
+        private set => SetProperty(ref _fileProgressSummary, value);
+    }
+
+    public bool ShowFileProgress => _hasFileProgress && IsBusy;
+
     public bool IsBusy
     {
         get => _isBusy;
@@ -494,6 +526,7 @@ public sealed class MainWindowViewModel : ViewModelBase
             if (SetProperty(ref _isBusy, value))
             {
                 OnPropertyChanged(nameof(ShowProgress));
+                OnPropertyChanged(nameof(ShowFileProgress));
                 if (CancelOperationCommand is RelayCommand cancelCommand)
                 {
                     cancelCommand.NotifyCanExecuteChanged();
@@ -613,6 +646,9 @@ public sealed class MainWindowViewModel : ViewModelBase
     public ICommand SaveSettingsCommand { get; }
     public ICommand UpdateAddonsCatalogCommand { get; }
     public ICommand CancelOperationCommand { get; }
+    public ICommand ShowErrorDetailsCommand { get; }
+
+    public bool HasErrorDetails => !string.IsNullOrWhiteSpace(_lastErrorReport);
 
     public void BindOwnerWindow(Window ownerWindow) => _ownerWindow = ownerWindow;
 
@@ -1541,7 +1577,7 @@ public sealed class MainWindowViewModel : ViewModelBase
 
         IsBusy = true;
         ShowStatus = true;
-        Progress = 0;
+        ResetProgressIndicators();
         SettingsMessage = string.Empty;
         StatusText = Text.CheckingLauncherUpdate;
         StatusDetail = Text.PleaseWait;
@@ -1565,13 +1601,19 @@ public sealed class MainWindowViewModel : ViewModelBase
         catch (Exception error)
         {
             LauncherLog.Error("LauncherUpdate", "Forced launcher update failed.", error);
-            Progress = 0;
-            StatusText = error is OperationCanceledException
-                ? Text.OperationCancelled
-                : Text.Error;
-            StatusDetail = error is OperationCanceledException
-                ? Text.OperationCancelled
-                : LauncherLog.FormatReasonChain(error);
+            ResetProgressIndicators();
+            if (error is OperationCanceledException)
+            {
+                ClearErrorReport();
+                StatusText = Text.OperationCancelled;
+                StatusDetail = Text.OperationCancelled;
+            }
+            else
+            {
+                CaptureOperationError(error);
+                StatusText = Text.Error;
+                StatusDetail = LauncherLog.FormatReasonChain(error);
+            }
             ShowStatus = true;
         }
         finally
@@ -1591,7 +1633,7 @@ public sealed class MainWindowViewModel : ViewModelBase
 
         IsBusy = true;
         ShowStatus = true;
-        Progress = 0;
+        ResetProgressIndicators();
         StatusText = Text.DownloadingLauncherUpdate;
         StatusDetail = release.Tag;
         try
@@ -1601,13 +1643,19 @@ public sealed class MainWindowViewModel : ViewModelBase
         catch (Exception error)
         {
             LauncherLog.Error("LauncherUpdate", "Launcher update failed.", error);
-            Progress = 0;
-            StatusText = error is OperationCanceledException
-                ? Text.OperationCancelled
-                : Text.Error;
-            StatusDetail = error is OperationCanceledException
-                ? Text.OperationCancelled
-                : LauncherLog.FormatReasonChain(error);
+            ResetProgressIndicators();
+            if (error is OperationCanceledException)
+            {
+                ClearErrorReport();
+                StatusText = Text.OperationCancelled;
+                StatusDetail = Text.OperationCancelled;
+            }
+            else
+            {
+                CaptureOperationError(error);
+                StatusText = Text.Error;
+                StatusDetail = LauncherLog.FormatReasonChain(error);
+            }
             ShowStatus = true;
         }
         finally
@@ -1623,11 +1671,7 @@ public sealed class MainWindowViewModel : ViewModelBase
         _operationCancellation?.Dispose();
         _operationCancellation = new CancellationTokenSource();
         var progress = new Progress<LauncherProgress>(value =>
-        {
-            Progress = Math.Clamp(value.Percentage, 0, 100);
-            StatusText = Text.DownloadingLauncherUpdate;
-            StatusDetail = FormatProgressDetail(value);
-        });
+            ApplyLauncherProgress(value, Text.DownloadingLauncherUpdate));
         var stagedPath = await _launcherUpdateService.DownloadAsync(
             release,
             progress,
@@ -1792,7 +1836,7 @@ public sealed class MainWindowViewModel : ViewModelBase
     {
         StatusText = title;
         StatusDetail = message;
-        Progress = 0;
+        ResetProgressIndicators();
         ShowStatus = true;
     }
 
@@ -1808,16 +1852,13 @@ public sealed class MainWindowViewModel : ViewModelBase
         ShowStatus = true;
         StatusText = operationName;
         StatusDetail = Text.PleaseWait;
-        Progress = 0;
+        ResetProgressIndicators();
+        ClearErrorReport();
 
+        using var diagnosticsSession = OperationDiagnosticsSession.Begin(operationName);
         try
         {
-            var progress = new Progress<LauncherProgress>(value =>
-            {
-                Progress = Math.Clamp(value.Percentage, 0, 100);
-                StatusText = LocalizeProgressStage(value.Stage);
-                StatusDetail = FormatProgressDetail(value);
-            });
+            var progress = new Progress<LauncherProgress>(value => ApplyLauncherProgress(value));
             var result = await operation(progress, cancellationToken);
             if (!result.IsSuccess)
             {
@@ -1829,7 +1870,8 @@ public sealed class MainWindowViewModel : ViewModelBase
             ApplyClientState(result.ClientState);
             if (cancellationToken.IsCancellationRequested)
             {
-                Progress = 0;
+                ResetProgressIndicators();
+                ClearErrorReport();
                 StatusText = Text.OperationCancelled;
                 StatusDetail = Text.OperationCancelled;
                 ShowStatus = true;
@@ -1837,7 +1879,8 @@ public sealed class MainWindowViewModel : ViewModelBase
             }
             if (result.IsSuccess)
             {
-                Progress = 0;
+                ResetProgressIndicators();
+                ClearErrorReport();
                 StatusText = string.Empty;
                 StatusDetail = string.Empty;
                 ShowStatus = false;
@@ -1845,7 +1888,8 @@ public sealed class MainWindowViewModel : ViewModelBase
             }
             else
             {
-                Progress = 0;
+                ResetProgressIndicators();
+                CaptureOperationError(null, result.Message);
                 StatusText = Text.AttentionRequired;
                 StatusDetail = result.Message;
                 ShowStatus = true;
@@ -1854,13 +1898,19 @@ public sealed class MainWindowViewModel : ViewModelBase
         catch (Exception exception)
         {
             LauncherLog.Error("UI", $"Operation '{operationName}' failed.", exception);
-            Progress = 0;
-            StatusText = exception is OperationCanceledException
-                ? Text.OperationCancelled
-                : Text.Error;
-            StatusDetail = exception is OperationCanceledException
-                ? Text.OperationCancelled
-                : LauncherLog.FormatReasonChain(exception);
+            ResetProgressIndicators();
+            if (exception is OperationCanceledException)
+            {
+                ClearErrorReport();
+                StatusText = Text.OperationCancelled;
+                StatusDetail = Text.OperationCancelled;
+            }
+            else
+            {
+                CaptureOperationError(exception);
+                StatusText = Text.Error;
+                StatusDetail = LauncherLog.FormatReasonChain(exception);
+            }
             ShowStatus = true;
         }
         finally
@@ -1936,6 +1986,117 @@ public sealed class MainWindowViewModel : ViewModelBase
         CanToggleAddons = IsClientReady && HasAddonsCatalog;
     }
 
+    private void ResetProgressIndicators()
+    {
+        Progress = 0;
+        ProgressSummary = string.Empty;
+        FileProgress = 0;
+        FileProgressSummary = string.Empty;
+        if (_hasFileProgress)
+        {
+            _hasFileProgress = false;
+            OnPropertyChanged(nameof(ShowFileProgress));
+        }
+    }
+
+    private void ClearErrorReport()
+    {
+        if (string.IsNullOrEmpty(_lastErrorReport))
+        {
+            return;
+        }
+
+        _lastErrorReport = string.Empty;
+        NotifyErrorDetailsChanged();
+    }
+
+    private void CaptureOperationError(Exception? error, string? fallbackMessage = null)
+    {
+        var report = OperationDiagnosticsSession.BuildReport(error);
+        if (string.IsNullOrWhiteSpace(report))
+        {
+            report = fallbackMessage ?? string.Empty;
+        }
+        else if (!string.IsNullOrWhiteSpace(fallbackMessage))
+        {
+            report = report
+                + Environment.NewLine
+                + Environment.NewLine
+                + "Итог: "
+                + fallbackMessage;
+        }
+
+        if (string.IsNullOrWhiteSpace(report))
+        {
+            return;
+        }
+
+        _lastErrorReport = report;
+        NotifyErrorDetailsChanged();
+    }
+
+    private void NotifyErrorDetailsChanged()
+    {
+        OnPropertyChanged(nameof(HasErrorDetails));
+        if (ShowErrorDetailsCommand is AsyncRelayCommand showErrorDetailsCommand)
+        {
+            showErrorDetailsCommand.NotifyCanExecuteChanged();
+        }
+    }
+
+    private async Task ShowErrorDetailsAsync()
+    {
+        if (_ownerWindow is null || string.IsNullOrWhiteSpace(_lastErrorReport))
+        {
+            return;
+        }
+
+        await _operationLogDialogService.ShowAsync(
+            _ownerWindow,
+            Text.ErrorLogTitle,
+            _lastErrorReport,
+            Text.CopyErrorLog,
+            Text.CloseErrorLog);
+    }
+
+    private void ApplyLauncherProgress(LauncherProgress progress, string? statusTextOverride = null)
+    {
+        Progress = Math.Clamp(progress.Percentage, 0, 100);
+        ProgressSummary = FormatProgressSummary(progress);
+        UpdateFileProgress(progress);
+        StatusText = statusTextOverride ?? LocalizeProgressStage(progress.Stage);
+        StatusDetail = FormatProgressDetail(progress);
+    }
+
+    private void UpdateFileProgress(LauncherProgress progress)
+    {
+        var shouldShow = progress.CurrentFileTotalBytes is > 0
+            && progress.TotalFiles is > 1
+            && !string.IsNullOrWhiteSpace(progress.CurrentFile);
+        if (!shouldShow)
+        {
+            if (_hasFileProgress)
+            {
+                _hasFileProgress = false;
+                OnPropertyChanged(nameof(ShowFileProgress));
+            }
+
+            FileProgress = 0;
+            FileProgressSummary = string.Empty;
+            return;
+        }
+
+        var processed = progress.CurrentFileProcessedBytes ?? 0;
+        var total = progress.CurrentFileTotalBytes!.Value;
+        FileProgress = Math.Clamp(processed * 100d / total, 0, 100);
+        FileProgressSummary = FormatCurrentFileProgressSummary(progress);
+        if (!_hasFileProgress)
+        {
+            _hasFileProgress = true;
+            OnPropertyChanged(nameof(ShowFileProgress));
+        }
+    }
+
     private string FormatProgressDetail(LauncherProgress progress)
     {
         var parts = new List<string>();
@@ -1963,6 +2124,36 @@ public sealed class MainWindowViewModel : ViewModelBase
             parts.Add(string.Format(Text.RemainingTime, FormatDuration(remaining)));
         }
         return string.Join(" · ", parts.Distinct());
+    }
+
+    private static string FormatProgressSummary(LauncherProgress progress)
+    {
+        var percentage = $"{Math.Clamp(progress.Percentage, 0, 100):0}%";
+        var byteProgress = FormatByteProgress(progress);
+        return byteProgress is null ? percentage : $"{percentage} · {byteProgress}";
+    }
+
+    private static string? FormatByteProgress(LauncherProgress progress)
+    {
+        if (progress.TotalBytes is not > 0)
+        {
+            return null;
+        }
+
+        var processed = progress.ProcessedBytes ?? 0;
+        return $"{FormatMegabytes(processed)} / {FormatMegabytes(progress.TotalBytes.Value)} MB";
+    }
+
+    private static string FormatMegabytes(long bytes) =>
+        (bytes / (1024d * 1024d)).ToString("0.0", CultureInfo.InvariantCulture);
+
+    private static string FormatCurrentFileProgressSummary(LauncherProgress progress)
+    {
+        var processed = progress.CurrentFileProcessedBytes ?? 0;
+        var total = progress.CurrentFileTotalBytes!.Value;
+        var percentage = Math.Clamp(processed * 100d / total, 0, 100);
+        var bytes = $"{FormatMegabytes(processed)} / {FormatMegabytes(total)} MB";
+        return $"{progress.CurrentFile} · {percentage:0}% · {bytes}";
     }
 
     private string LocalizeProgressStage(string stage) => stage switch

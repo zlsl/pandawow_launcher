@@ -6,6 +6,25 @@ local notesDirty = false
 local notesElapsed = 0
 local memoryPayload = nil
 
+local function NotesTimestamp()
+    local clock = date and date("%H:%M:%S") or "?"
+    local uptime = GetTime and string.format("%.3f", GetTime()) or "?"
+    return clock .. " +" .. uptime
+end
+
+local function NotesDebug(block, message)
+    local line = "|cff66ccff[PandaWOW Bridge debug]|r "
+        .. NotesTimestamp() .. " |cffffff00notes:" .. tostring(block) .. "|r"
+    if message and message ~= "" then
+        line = line .. " - " .. tostring(message)
+    end
+    if DEFAULT_CHAT_FRAME and DEFAULT_CHAT_FRAME.AddMessage then
+        DEFAULT_CHAT_FRAME:AddMessage(line)
+    elseif print then
+        print(line)
+    end
+end
+
 local function JsonEscape(value)
     return value:gsub('[%z\1-\31\\"]', function(char)
         local escapes = {
@@ -355,18 +374,26 @@ local function GetCollection(scope)
     return payload.characterNotes[storedKey]
 end
 
-local function MarkDirty()
+local function MarkDirty(block, message)
     notesDirty = true
     notesElapsed = 0
+    NotesDebug(block or "dirty", message or "notes update queued")
 end
 
-local function SaveNotesNow()
+local function SaveNotesNow(reason)
+    NotesDebug("save", "started" .. (reason and (", reason=" .. reason) or ""))
     local filePayload = ReadStoredPayload()
     memoryPayload = MergePayload(filePayload, EnsureMemory())
     memoryPayload.schemaVersion = NOTES_SCHEMA_VERSION
     memoryPayload.updatedAt = time()
     PandaWOWBridgeNotes = EncodeJson(memoryPayload)
     notesDirty = false
+    NotesDebug(
+        "save",
+        "finished, characterScopes="
+            .. tostring(memoryPayload.characterNotes and #CollectCharacterKeys(memoryPayload, CreateEmptyPayload()) or 0)
+            .. ", generalNotes="
+            .. tostring(memoryPayload.generalNotes and #(memoryPayload.generalNotes.notes or {}) or 0))
 end
 
 local function FilterVisible(notes)
@@ -380,6 +407,7 @@ end
 PandaWOWBridgeNotesApi = {
     Load = function()
         memoryPayload = MergePayload(ReadStoredPayload(), CreateEmptyPayload())
+        NotesDebug("load", "payload loaded")
         return memoryPayload
     end,
     SaveNow = SaveNotesNow,
@@ -402,7 +430,7 @@ PandaWOWBridgeNotesApi = {
         }
         table.insert(collection.notes, 1, note)
         collection.updatedAt = note.updatedAt
-        MarkDirty()
+        MarkDirty("create", "scope=" .. tostring(scope) .. ", id=" .. tostring(note.id))
         return CloneNote(note)
     end,
     UpdateNote = function(scope, noteId, title, body)
@@ -414,7 +442,7 @@ PandaWOWBridgeNotesApi = {
                 note.updatedAt = time()
                 note.deleted = false
                 collection.updatedAt = note.updatedAt
-                MarkDirty()
+                MarkDirty("update", "scope=" .. tostring(scope) .. ", id=" .. tostring(noteId))
                 return CloneNote(note)
             end
         end
@@ -427,7 +455,7 @@ PandaWOWBridgeNotesApi = {
                 note.deleted = true
                 note.updatedAt = time()
                 collection.updatedAt = note.updatedAt
-                MarkDirty()
+                MarkDirty("delete", "scope=" .. tostring(scope) .. ", id=" .. tostring(noteId))
                 return true
             end
         end
@@ -439,7 +467,7 @@ notesFrame:SetScript("OnUpdate", function(_, elapsed)
     if not notesDirty then return end
     notesElapsed = notesElapsed + elapsed
     if notesElapsed >= SAVE_DELAY then
-        SaveNotesNow()
+        SaveNotesNow("auto-delay")
     end
 end)
 
@@ -447,8 +475,10 @@ notesFrame:RegisterEvent("PLAYER_LOGIN")
 notesFrame:RegisterEvent("PLAYER_LOGOUT")
 notesFrame:SetScript("OnEvent", function(_, event)
     if event == "PLAYER_LOGIN" then
+        NotesDebug("event:" .. event, "loading notes")
         PandaWOWBridgeNotesApi.Load()
     elseif event == "PLAYER_LOGOUT" then
-        if notesDirty then SaveNotesNow() end
+        NotesDebug("event:" .. event, "logout handler")
+        if notesDirty then SaveNotesNow("logout") end
     end
 end)

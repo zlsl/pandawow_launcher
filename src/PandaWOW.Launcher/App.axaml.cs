@@ -106,6 +106,7 @@ public sealed partial class App : Application
             var addonsInstallService = new AddonsInstallService(apiOptions, configurationStore);
             var launcherUpdateService = new LauncherUpdateService();
             var launcherUpdateDialogService = new LauncherUpdateDialogService();
+            var operationLogDialogService = new OperationLogDialogService();
             var gameProcessService = new GameProcessService();
             var downloader = new GameFileDownloader(
                 apiOptions,
@@ -152,7 +153,8 @@ public sealed partial class App : Application
                     webAccountWindowService,
                     webAccountRealmDialogService,
                     launcherUpdateService,
-                    launcherUpdateDialogService)
+                    launcherUpdateDialogService,
+                    operationLogDialogService)
             };
             desktop.MainWindow = mainWindow;
             Program.AcknowledgeUpdatedStartup();

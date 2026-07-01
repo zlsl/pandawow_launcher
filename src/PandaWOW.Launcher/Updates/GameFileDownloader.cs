@@ -11,6 +11,8 @@ namespace PandaWOW.Launcher.Updates;
 public sealed class GameFileDownloader : IDisposable
 {
     private const int BufferSize = 256 * 1024;
+    private static readonly TimeSpan FirstMirrorAttemptTimeout = TimeSpan.FromSeconds(5);
+    private static readonly TimeSpan NextMirrorAttemptTimeout = TimeSpan.FromSeconds(10);
     private static readonly TimeSpan ReadTimeout = TimeSpan.FromSeconds(15);
     private const string BlizzardPrefix =
         "http://dist.blizzard.com.edgesuite.net/wow-pod-retail/EU/15890.direct/";
@@ -118,23 +120,64 @@ public sealed class GameFileDownloader : IDisposable
             $"Candidates for {file.FileName}: "
             + string.Join(", ", candidates.Select(LauncherLog.SafeUri))
             + $". PreferredMirror={preferredOrigin ?? "<not selected>"}");
+        OperationDiagnosticsSession.Record(
+            "Download",
+            $"Файл {file.FileName} ({fileIndex}/{totalFiles}). "
+            + $"Кандидаты: {string.Join(", ", candidates.Select(LauncherLog.SafeUri))}. "
+            + $"PreferredMirror={preferredOrigin ?? "<not selected>"}");
+        ReportDownloadProgress(
+            progress,
+            file,
+            fileIndex,
+            totalFiles,
+            completedBeforeFile,
+            totalBytes,
+            downloaded: 0,
+            fileTotalBytes: file.Size,
+            stopwatch);
 
         for (var attempt = 0; attempt < candidates.Length; attempt++)
         {
             var candidate = candidates[attempt];
             var safeCandidate = LauncherLog.SafeUri(candidate);
+            var mirrorTimeout = GetMirrorAttemptTimeout(attempt);
             long downloaded = 0;
             try
             {
                 LauncherLog.Info(
                     "Download",
                     $"Attempt {attempt + 1}/{candidates.Length}: "
-                    + $"{file.FileName} from {safeCandidate}");
+                    + $"{file.FileName} from {safeCandidate}. "
+                    + $"ConnectTimeout={mirrorTimeout.TotalSeconds:0}s");
+                OperationDiagnosticsSession.Record(
+                    "Download",
+                    $"Попытка {attempt + 1}/{candidates.Length}: {file.FileName} "
+                    + $"с {safeCandidate}. ConnectTimeout={mirrorTimeout.TotalSeconds:0} с.");
+                using var connectTimeout = CancellationTokenSource
+                    .CreateLinkedTokenSource(cancellationToken);
+                connectTimeout.CancelAfter(mirrorTimeout);
                 using var request = new HttpRequestMessage(HttpMethod.Get, candidate);
-                using var response = await _httpClient.SendAsync(
-                    request,
-                    HttpCompletionOption.ResponseHeadersRead,
-                    cancellationToken);
+                HttpResponseMessage response;
+                try
+                {
+                    response = await _httpClient.SendAsync(
+                        request,
+                        HttpCompletionOption.ResponseHeadersRead,
+                        connectTimeout.Token);
+                }
+                catch (OperationCanceledException error)
+                    when (connectTimeout.IsCancellationRequested
+                          && !cancellationToken.IsCancellationRequested)
+                {
+                    throw new TimeoutException(
+                        $"Зеркало не ответило за {mirrorTimeout.TotalSeconds:0} с. "
+                        + $"Файл={file.FileName}, URL={safeCandidate}.",
+                        error);
+                }
+
+                long expectedSize = file.Size;
+                using (response)
+                {
                 if (!response.IsSuccessStatusCode)
                 {
                     throw new HttpRequestException(
@@ -144,7 +187,7 @@ public sealed class GameFileDownloader : IDisposable
                         response.StatusCode);
                 }
 
-                var expectedSize = file.Size > 0
+                expectedSize = file.Size > 0
                     ? file.Size
                     : response.Content.Headers.ContentLength ?? 0;
                 LauncherLog.Info(
@@ -153,7 +196,12 @@ public sealed class GameFileDownloader : IDisposable
                     + $"HTTP={(int)response.StatusCode}, "
                     + $"FinalUrl={LauncherLog.SafeUri(response.RequestMessage?.RequestUri ?? candidate)}, "
                     + $"ContentLength={response.Content.Headers.ContentLength?.ToString() ?? "<missing>"}, "
-                    + $"ExpectedSize={expectedSize}.");
+                    + $"ExpectedSize={expectedSize}, "
+                    + $"ReadIdleTimeout={ReadTimeout.TotalSeconds:0}s.");
+                OperationDiagnosticsSession.Record(
+                    "Download",
+                    $"Ответ принят. Файл={file.FileName}, зеркало={safeCandidate}, "
+                    + $"HTTP={(int)response.StatusCode}, ExpectedSize={expectedSize}.");
                 await using (var source =
                     await response.Content.ReadAsStreamAsync(cancellationToken))
                 await using (var destination = new FileStream(
@@ -169,24 +217,27 @@ public sealed class GameFileDownloader : IDisposable
                     {
                         while (true)
                         {
-                            using var readTimeout = CancellationTokenSource
-                                .CreateLinkedTokenSource(cancellationToken);
-                            readTimeout.CancelAfter(ReadTimeout);
                             int count;
-                            try
+                            using (var readTimeout = CancellationTokenSource
+                                .CreateLinkedTokenSource(cancellationToken))
                             {
-                                count = await source.ReadAsync(
-                                    buffer.AsMemory(0, buffer.Length),
-                                    readTimeout.Token);
-                            }
-                            catch (OperationCanceledException error)
-                                when (!cancellationToken.IsCancellationRequested)
-                            {
-                                throw new TimeoutException(
-                                    $"Зеркало не передало данные за {ReadTimeout.TotalSeconds:0} с. "
-                                    + $"Файл={file.FileName}, URL={safeCandidate}, "
-                                    + $"получено={downloaded} байт.",
-                                    error);
+                                readTimeout.CancelAfter(ReadTimeout);
+                                try
+                                {
+                                    count = await source.ReadAsync(
+                                        buffer.AsMemory(0, buffer.Length),
+                                        readTimeout.Token);
+                                }
+                                catch (OperationCanceledException error)
+                                    when (readTimeout.IsCancellationRequested
+                                          && !cancellationToken.IsCancellationRequested)
+                                {
+                                    throw new TimeoutException(
+                                        $"Зеркало не передало данные за {ReadTimeout.TotalSeconds:0} с. "
+                                        + $"Файл={file.FileName}, URL={safeCandidate}, "
+                                        + $"получено={downloaded} байт.",
+                                        error);
+                                }
                             }
 
                             if (count == 0)
@@ -199,27 +250,16 @@ public sealed class GameFileDownloader : IDisposable
                                 cancellationToken);
                             downloaded += count;
 
-                            var aggregateBytes = completedBeforeFile + downloaded;
-                            var percentage = totalBytes > 0
-                                ? aggregateBytes * 100d / totalBytes
-                                : 0;
-                            var speed = aggregateBytes
-                                / Math.Max(0.001, stopwatch.Elapsed.TotalSeconds);
-                            TimeSpan? remaining = speed > 0 && totalBytes > 0
-                                ? TimeSpan.FromSeconds(
-                                    Math.Max(0, (totalBytes - aggregateBytes) / speed))
-                                : null;
-                            progress?.Report(new LauncherProgress(
-                                percentage,
-                                "Скачивание клиента",
-                                $"{file.FileName} · {fileIndex}/{totalFiles}",
-                                remaining,
-                                file.FileName,
+                            ReportDownloadProgress(
+                                progress,
+                                file,
                                 fileIndex,
                                 totalFiles,
-                                speed,
-                                aggregateBytes,
-                                totalBytes));
+                                completedBeforeFile,
+                                totalBytes,
+                                downloaded,
+                                fileTotalBytes: file.Size > 0 ? file.Size : expectedSize,
+                                stopwatch);
                         }
                     }
                     finally
@@ -228,6 +268,7 @@ public sealed class GameFileDownloader : IDisposable
                     }
 
                     await destination.FlushAsync(cancellationToken);
+                }
                 }
 
                 LauncherLog.Info(
@@ -287,6 +328,11 @@ public sealed class GameFileDownloader : IDisposable
                     + error.Message,
                     error);
                 attemptErrors.Add(attemptError);
+                OperationDiagnosticsSession.Record(
+                    "Download",
+                    $"Зеркало {safeCandidate} не сработало для {file.FileName}. "
+                    + $"Получено {downloaded} байт.",
+                    error);
                 LauncherLog.Error(
                     "Download",
                     $"Mirror failed. File={file.FileName}, "
@@ -344,6 +390,10 @@ public sealed class GameFileDownloader : IDisposable
             LauncherLog.Info(
                 "Download",
                 $"Preferred mirror changed: "
+                + $"{previousOrigin ?? "<not selected>"} -> {successfulOrigin}.");
+            OperationDiagnosticsSession.Record(
+                "Download",
+                $"Предпочтительное зеркало: "
                 + $"{previousOrigin ?? "<not selected>"} -> {successfulOrigin}.");
             await _configurationStore.UpdateAsync(
                 configuration =>
@@ -418,4 +468,48 @@ public sealed class GameFileDownloader : IDisposable
 
     private static string DisplayHash(string hash) =>
         string.IsNullOrWhiteSpace(hash) ? "<not provided>" : hash;
+
+    private static TimeSpan GetMirrorAttemptTimeout(int attempt) =>
+        attempt == 0 ? FirstMirrorAttemptTimeout : NextMirrorAttemptTimeout;
+
+    private static void ReportDownloadProgress(
+        IProgress<LauncherProgress>? progress,
+        PatchFileDto file,
+        int fileIndex,
+        int totalFiles,
+        long completedBeforeFile,
+        long totalBytes,
+        long downloaded,
+        long fileTotalBytes,
+        Stopwatch stopwatch)
+    {
+        if (progress is null)
+        {
+            return;
+        }
+
+        var aggregateBytes = completedBeforeFile + downloaded;
+        var percentage = totalBytes > 0
+            ? aggregateBytes * 100d / totalBytes
+            : 0;
+        var speed = aggregateBytes
+            / Math.Max(0.001, stopwatch.Elapsed.TotalSeconds);
+        TimeSpan? remaining = speed > 0 && totalBytes > 0
+            ? TimeSpan.FromSeconds(
+                Math.Max(0, (totalBytes - aggregateBytes) / speed))
+            : null;
+        progress.Report(new LauncherProgress(
+            percentage,
+            "Скачивание клиента",
+            $"{file.FileName} · {fileIndex}/{totalFiles}",
+            remaining,
+            file.FileName,
+            fileIndex,
+            totalFiles,
+            speed,
+            aggregateBytes,
+            totalBytes,
+            downloaded,
+            fileTotalBytes > 0 ? fileTotalBytes : null));
+    }
 }

@@ -57,59 +57,69 @@
             <Button Classes="nav" Command="{Binding OpenLogsCommand}" Content="{Binding Text.RaidLogs}" />
           </StackPanel>
 
-          <Grid
-              x:Name="AccountButton"
+          <StackPanel
               Grid.Column="2"
-              Width="270"
-              Height="56"
               VerticalAlignment="Center"
-              ColumnDefinitions="*,48">
-            <Border
-                Grid.ColumnSpan="2"
-                Classes="accountButtonFrame" />
-            <Button
-                Grid.Column="0"
-                Classes="accountButton accountPrimary"
-                Command="{Binding LoginCommand}"
-                Content="{Binding LoginButtonText}" />
-            <ToggleButton
-                Grid.Column="1"
-                Classes="accountButton accountArrow"
-                IsChecked="{Binding IsAccountMenuOpen, Mode=TwoWay}">
-              <Path
-                  Width="12"
-                  Height="7"
-                  Data="M 1,1 L 6,6 L 11,1"
-                  Stroke="#F5C36E"
-                  StrokeThickness="1.5"
-                  StrokeLineCap="Round"
-                  StrokeJoin="Round" />
-            </ToggleButton>
-            <Popup
-                Grid.ColumnSpan="2"
-                IsOpen="{Binding IsAccountMenuOpen, Mode=TwoWay}"
-                Placement="Bottom"
-                PlacementTarget="{Binding #AccountButton}"
-                VerticalOffset="6">
+              Orientation="Horizontal"
+              Spacing="10">
+            <ComboBox
+                Classes="headerSelect"
+                ItemsSource="{Binding Realms}"
+                SelectedItem="{Binding SelectedRealm, Mode=TwoWay}"
+                IsEnabled="{Binding HasRealms}"
+                PlaceholderText="{Binding Text.Realm}" />
+            <Grid
+                x:Name="AccountButton"
+                Width="216"
+                Height="56"
+                ColumnDefinitions="*,40">
               <Border
-                  Width="{Binding #AccountButton.Bounds.Width}"
-                  Classes="accountMenu">
-                <ItemsControl
-                    HorizontalAlignment="Stretch"
-                    ItemsSource="{Binding Accounts}">
-                  <ItemsControl.ItemTemplate>
-                  <DataTemplate x:DataType="vm:LauncherAccountOption">
-                    <Button
-                        Width="{Binding #AccountButton.Bounds.Width}"
-                        Classes="accountMenuItem"
-                        Command="{Binding SelectCommand}"
-                        Content="{Binding Login}" />
-                  </DataTemplate>
-                  </ItemsControl.ItemTemplate>
-                </ItemsControl>
-              </Border>
-            </Popup>
-          </Grid>
+                  Grid.ColumnSpan="2"
+                  Classes="accountButtonFrame" />
+              <Button
+                  Grid.Column="0"
+                  Classes="accountButton accountPrimary"
+                  Command="{Binding LoginCommand}"
+                  Content="{Binding LoginButtonText}" />
+              <ToggleButton
+                  Grid.Column="1"
+                  Classes="accountButton accountArrow"
+                  IsChecked="{Binding IsAccountMenuOpen, Mode=TwoWay}">
+                <Path
+                    Width="12"
+                    Height="7"
+                    Data="M 1,1 L 6,6 L 11,1"
+                    Stroke="#F5C36E"
+                    StrokeThickness="1.5"
+                    StrokeLineCap="Round"
+                    StrokeJoin="Round" />
+              </ToggleButton>
+              <Popup
+                  Grid.ColumnSpan="2"
+                  IsOpen="{Binding IsAccountMenuOpen, Mode=TwoWay}"
+                  Placement="Bottom"
+                  PlacementTarget="{Binding #AccountButton}"
+                  VerticalOffset="6">
+                <Border
+                    Width="{Binding #AccountButton.Bounds.Width}"
+                    Classes="accountMenu">
+                  <ItemsControl
+                      HorizontalAlignment="Stretch"
+                      ItemsSource="{Binding Accounts}">
+                    <ItemsControl.ItemTemplate>
+                    <DataTemplate x:DataType="vm:LauncherAccountOption">
+                      <Button
+                          Width="{Binding #AccountButton.Bounds.Width}"
+                          Classes="accountMenuItem"
+                          Command="{Binding SelectCommand}"
+                          Content="{Binding Login}" />
+                    </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                  </ItemsControl>
+                </Border>
+              </Popup>
+            </Grid>
+          </StackPanel>
         </Grid>
       </Border>
 
@@ -322,32 +332,25 @@
               </Border>
 
               <Border Classes="settingsGroup">
-                <Grid ColumnDefinitions="*,*" ColumnSpacing="18">
-                  <StackPanel Spacing="9">
-                    <TextBlock Classes="settingsLabel" Text="{Binding Text.Realm}" />
-                    <ComboBox
-                        ItemsSource="{Binding Realms}"
-                        SelectedItem="{Binding SelectedRealm, Mode=TwoWay}"
-                        IsEnabled="{Binding HasRealms}" />
+                <StackPanel Spacing="9">
+                  <TextBlock Classes="settingsLabel" Text="{Binding Text.SavedAccounts}" />
+                  <ComboBox
+                      MinWidth="176"
+                      HorizontalAlignment="Stretch"
+                      ItemsSource="{Binding Accounts}"
+                      SelectedItem="{Binding SelectedAccount, Mode=TwoWay}" />
+                  <StackPanel Orientation="Horizontal" Spacing="8">
+                    <Button
+                        Classes="outline"
+                        Command="{Binding AddAccountCommand}"
+                        Content="{Binding Text.AddAccount}" />
+                    <Button
+                        Classes="outline"
+                        Command="{Binding DeleteAccountCommand}"
+                        Content="{Binding Text.DeleteAccount}"
+                        IsEnabled="{Binding CanDeleteAccount}" />
                   </StackPanel>
-                  <StackPanel Grid.Column="1" Spacing="9">
-                    <TextBlock Classes="settingsLabel" Text="{Binding Text.SavedAccounts}" />
-                    <ComboBox
-                        ItemsSource="{Binding Accounts}"
-                        SelectedItem="{Binding SelectedAccount, Mode=TwoWay}" />
-                    <StackPanel Orientation="Horizontal" Spacing="8">
-                      <Button
-                          Classes="outline"
-                          Command="{Binding AddAccountCommand}"
-                          Content="{Binding Text.AddAccount}" />
-                      <Button
-                          Classes="outline"
-                          Command="{Binding DeleteAccountCommand}"
-                          Content="{Binding Text.DeleteAccount}"
-                          IsEnabled="{Binding CanDeleteAccount}" />
-                    </StackPanel>
-                  </StackPanel>
-                </Grid>
+                </StackPanel>
               </Border>
 
               <Border Classes="settingsGroup">
@@ -736,7 +739,28 @@
               <Border Classes="statusDot" />
               <TextBlock Classes="statusTitle" Text="{Binding StatusText}" />
             </StackPanel>
-            <TextBlock Margin="21,0,0,0" Classes="muted" Text="{Binding StatusDetail}" TextTrimming="CharacterEllipsis" />
+            <StackPanel Orientation="Horizontal" Margin="21,0,0,0" Spacing="8">
+              <TextBlock
+                  Classes="muted"
+                  VerticalAlignment="Center"
+                  IsVisible="{Binding HasErrorDetails}"
+                  Text="{Binding Text.ErrorLogMore}" />
+              <Button
+                  Classes="statusDetailButton"
+                  Command="{Binding ShowErrorDetailsCommand}"
+                  IsEnabled="{Binding HasErrorDetails}"
+                  HorizontalAlignment="Stretch"
+                  HorizontalContentAlignment="Left"
+                  Background="Transparent"
+                  BorderThickness="0"
+                  Padding="0"
+                  ToolTip.Tip="{Binding Text.ErrorLogHint}">
+                <TextBlock
+                    Classes="muted"
+                    Text="{Binding StatusDetail}"
+                    TextTrimming="CharacterEllipsis" />
+              </Button>
+            </StackPanel>
           </StackPanel>
 
           <StackPanel
@@ -752,7 +776,7 @@
                   Classes="textButton"
                   Command="{Binding CancelOperationCommand}"
                   Content="{Binding Text.CancelOperation}" />
-              <TextBlock Grid.Column="2" Classes="progressLabel" Text="{Binding Progress, StringFormat={}{0:0}%}" />
+              <TextBlock Grid.Column="2" Classes="progressLabel" Text="{Binding ProgressSummary}" />
             </Grid>
             <ProgressBar
                 Height="5"
@@ -760,6 +784,19 @@
                 Maximum="100"
                 Value="{Binding Progress}"
                 IsIndeterminate="False" />
+            <StackPanel IsVisible="{Binding ShowFileProgress}" Spacing="4">
+              <TextBlock
+                  Classes="progressLabel"
+                  Text="{Binding FileProgressSummary}"
+                  TextTrimming="CharacterEllipsis" />
+              <ProgressBar
+                  Height="4"
+                  Minimum="0"
+                  Maximum="100"
+                  Value="{Binding FileProgress}"
+                  IsIndeterminate="False"
+                  Opacity="0.85" />
+            </StackPanel>
           </StackPanel>
 
           <Button
