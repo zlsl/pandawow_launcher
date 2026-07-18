@@ -1,18 +1,27 @@
 using System.Text;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using Microsoft.Data.Sqlite;
 
 namespace PandaWOW.Launcher.Bridge;
 
 public sealed class BridgeCharacterRepository(string databasePath)
 {
+    private const string WimWorldHistoryOwnerName = "__wim_world__";
+
     public bool HasCharacters()
     {
         if (!File.Exists(databasePath)) return false;
         using var connection = Open();
         using var command = connection.CreateCommand();
         command.CommandText =
-            "SELECT EXISTS(SELECT 1 FROM bridge_characters LIMIT 1);";
+            """
+            SELECT EXISTS(
+                SELECT 1 FROM bridge_characters
+                WHERE name COLLATE NOCASE <> $wimWorldHistoryOwnerName
+                LIMIT 1);
+            """;
+        command.Parameters.AddWithValue("$wimWorldHistoryOwnerName", WimWorldHistoryOwnerName);
         return Convert.ToInt64(command.ExecuteScalar()) != 0;
     }
 
@@ -26,9 +35,11 @@ public sealed class BridgeCharacterRepository(string databasePath)
             SELECT a.id, a.account_key, COUNT(c.id)
             FROM bridge_accounts a
             JOIN bridge_characters c ON c.account_id = a.id
+             AND c.name COLLATE NOCASE <> $wimWorldHistoryOwnerName
             GROUP BY a.id, a.account_key
             ORDER BY a.account_key COLLATE NOCASE;
             """;
+        command.Parameters.AddWithValue("$wimWorldHistoryOwnerName", WimWorldHistoryOwnerName);
         using var reader = command.ExecuteReader();
         var result = new List<BridgeAccountSummary>();
         while (reader.Read())
@@ -52,9 +63,11 @@ public sealed class BridgeCharacterRepository(string databasePath)
                    total_time_played
             FROM bridge_characters
             WHERE account_id = $accountId
+              AND name COLLATE NOCASE <> $wimWorldHistoryOwnerName
             ORDER BY level DESC, name COLLATE NOCASE;
             """;
         command.Parameters.AddWithValue("$accountId", accountId);
+        command.Parameters.AddWithValue("$wimWorldHistoryOwnerName", WimWorldHistoryOwnerName);
         using var reader = command.ExecuteReader();
         var result = new List<BridgeCharacterSummary>();
         while (reader.Read())
@@ -114,8 +127,244 @@ public sealed class BridgeCharacterRepository(string databasePath)
             Location = extensions.Location,
             Kills = ReadPvpEvents(connection, characterId, "kill"),
             Attackers = ReadPvpEvents(connection, characterId, "attacked"),
-            Deaths = ReadPvpEvents(connection, characterId, "death")
+            Deaths = ReadPvpEvents(connection, characterId, "death"),
+            WorldMessages = [],
+            WhisperConversations = ReadWhisperConversations(connection, characterId),
+            ChatSessions = ReadChatSessions(connection, characterId)
         };
+    }
+
+    public IReadOnlyList<BridgeChatMessageRecord> GetCommonChatMessages(
+        long characterId,
+        int offset,
+        int limit)
+    {
+        using var connection = Open();
+        return ReadCommonChatMessages(connection, characterId, offset, limit);
+    }
+
+    public IReadOnlyList<BridgeChatMessageRecord> GetWhisperMessages(
+        long characterId,
+        string participant,
+        int offset,
+        int limit)
+    {
+        using var connection = Open();
+        return ReadChatMessages(
+            connection,
+            characterId,
+            "whisper",
+            participant: participant,
+            offset: offset,
+            limit: limit);
+    }
+
+    public IReadOnlyList<BridgeChatMessageRecord> GetChatSessionMessages(
+        long characterId,
+        BridgeChatSessionRecord session,
+        int offset,
+        int limit)
+    {
+        using var connection = Open();
+        return ReadChatMessages(
+            connection,
+            characterId,
+            session.Kind,
+            sessionId: session.SessionId,
+            offset: offset,
+            limit: limit);
+    }
+
+    public IReadOnlyList<BridgeChatSearchResultRecord> SearchChatMessages(
+        long characterId,
+        string? query,
+        string? sender,
+        long? from,
+        long? to,
+        bool includeWorld,
+        bool includeWhisper,
+        bool includeGuild,
+        bool includeRaid,
+        int limit)
+    {
+        using var connection = Open();
+        using var command = connection.CreateCommand();
+        command.CommandText =
+            """
+            WITH owner AS (
+                SELECT account_id, realm
+                FROM bridge_characters
+                WHERE id = $characterId
+            )
+            SELECT m.event_id, m.kind, m.occurred_at, m.sender, m.message,
+                   m.channel_name, m.session_id, c.name, c.realm
+            FROM bridge_chat_messages m
+            JOIN bridge_characters c ON c.id = m.character_id
+            JOIN owner o ON o.account_id = c.account_id
+                        AND o.realm = c.realm COLLATE NOCASE
+            WHERE ($from IS NULL OR m.occurred_at >= $from)
+              AND ($to IS NULL OR m.occurred_at <= $to)
+              AND (
+                    ($includeWorld = 1 AND m.kind IN ('world', 'say', 'yell'))
+                 OR ($includeWhisper = 1 AND m.kind = 'whisper')
+                 OR ($includeGuild = 1 AND m.kind IN ('guild', 'officer'))
+                 OR ($includeRaid = 1 AND m.kind IN ('party', 'raid', 'instance'))
+              )
+            ORDER BY m.occurred_at DESC, m.id DESC
+            LIMIT $candidateLimit;
+            """;
+        command.Parameters.AddWithValue("$characterId", characterId);
+        command.AddNullable("$from", from);
+        command.AddNullable("$to", to);
+        command.Parameters.AddWithValue("$includeWorld", includeWorld ? 1 : 0);
+        command.Parameters.AddWithValue("$includeWhisper", includeWhisper ? 1 : 0);
+        command.Parameters.AddWithValue("$includeGuild", includeGuild ? 1 : 0);
+        command.Parameters.AddWithValue("$includeRaid", includeRaid ? 1 : 0);
+        var resultLimit = Math.Clamp(limit, 1, 500);
+        command.Parameters.AddWithValue("$candidateLimit", Math.Clamp(resultLimit * 20, 500, 5000));
+
+        using var reader = command.ExecuteReader();
+        var rows = new List<(
+            string EventId,
+            string Kind,
+            long OccurredAt,
+            string? Sender,
+            string Message,
+            string? ChannelName,
+            string? SessionId,
+            string OwnerCharacter,
+            string Realm)>();
+        while (reader.Read())
+        {
+            rows.Add((
+                reader.GetString(0),
+                reader.GetString(1),
+                reader.GetInt64(2),
+                reader.GetNullableString(3),
+                reader.GetString(4),
+                reader.GetNullableString(5),
+                reader.GetNullableString(6),
+                reader.GetString(7),
+                reader.GetString(8)));
+        }
+        reader.Close();
+
+        var queryText = string.IsNullOrWhiteSpace(query) ? null : query.Trim();
+        var senderText = string.IsNullOrWhiteSpace(sender) ? null : sender.Trim();
+        var classTokenCache = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
+        return rows
+            .Where(row => queryText is null
+                          || row.Message.Contains(queryText, StringComparison.OrdinalIgnoreCase)
+                          || (row.Sender?.Contains(queryText, StringComparison.OrdinalIgnoreCase) ?? false))
+            .Where(row => senderText is null
+                          || (row.Sender?.Contains(senderText, StringComparison.OrdinalIgnoreCase) ?? false))
+            .Take(resultLimit)
+            .Select(row => new BridgeChatSearchResultRecord(
+                new BridgeChatMessageRecord(
+                    row.EventId,
+                    row.Kind,
+                    row.OccurredAt,
+                    row.Sender,
+                    ResolveSenderClassToken(connection, characterId, row.Sender, classTokenCache),
+                    row.Message,
+                    row.ChannelName,
+                    row.SessionId),
+                row.OwnerCharacter,
+                row.Realm))
+            .ToArray();
+    }
+
+    public IReadOnlyList<BridgeWorldAuthorRecord> GetWorldAuthors(long characterId, int limit)
+    {
+        using var connection = Open();
+        using var command = connection.CreateCommand();
+        command.CommandText =
+            """
+            WITH owner AS (
+                SELECT account_id, realm
+                FROM bridge_characters
+                WHERE id = $characterId
+            ),
+            scoped AS (
+                SELECT
+                    CASE
+                        WHEN instr(COALESCE(m.sender, ''), '-') > 0
+                        THEN substr(m.sender, 1, instr(m.sender, '-') - 1)
+                        ELSE COALESCE(NULLIF(m.sender, ''), '?')
+                    END sender_name,
+                    m.occurred_at,
+                    m.message
+                FROM bridge_chat_messages m
+                JOIN bridge_characters c ON c.id = m.character_id
+                JOIN owner o ON o.account_id = c.account_id
+                            AND o.realm = c.realm COLLATE NOCASE
+                WHERE m.kind = 'world'
+                  AND m.sender IS NOT NULL
+                  AND trim(m.sender) <> ''
+            ),
+            grouped AS (
+                SELECT sender_name, COUNT(*) message_count, MAX(occurred_at) last_at
+                FROM scoped
+                GROUP BY sender_name
+            )
+            SELECT g.sender_name,
+                   g.message_count,
+                   g.last_at,
+                   (
+                       SELECT s.message
+                       FROM scoped s
+                       WHERE s.sender_name = g.sender_name
+                       ORDER BY s.occurred_at DESC
+                       LIMIT 1
+                   ) last_message,
+                   (
+                       SELECT c.class_name
+                       FROM bridge_characters c
+                       JOIN owner o ON o.account_id = c.account_id
+                       WHERE c.name = g.sender_name COLLATE NOCASE
+                         AND c.realm = o.realm COLLATE NOCASE
+                         AND c.class_name IS NOT NULL
+                       LIMIT 1
+                   ) class_name,
+                   (
+                       SELECT c.class_token
+                       FROM bridge_characters c
+                       JOIN owner o ON o.account_id = c.account_id
+                       WHERE c.name = g.sender_name COLLATE NOCASE
+                         AND c.realm = o.realm COLLATE NOCASE
+                         AND c.class_token IS NOT NULL
+                       LIMIT 1
+                   ) class_token,
+                   (
+                       SELECT c.guild_name
+                       FROM bridge_characters c
+                       JOIN owner o ON o.account_id = c.account_id
+                       WHERE c.name = g.sender_name COLLATE NOCASE
+                         AND c.realm = o.realm COLLATE NOCASE
+                         AND c.guild_name IS NOT NULL
+                       LIMIT 1
+                   ) guild_name
+            FROM grouped g
+            ORDER BY g.message_count DESC, g.last_at DESC
+            LIMIT $limit;
+            """;
+        command.Parameters.AddWithValue("$characterId", characterId);
+        command.Parameters.AddWithValue("$limit", Math.Clamp(limit, 1, 500));
+
+        using var reader = command.ExecuteReader();
+        var rows = new List<BridgeWorldAuthorRecord>();
+        while (reader.Read())
+        {
+            rows.Add(new BridgeWorldAuthorRecord(
+                reader.GetString(0),
+                reader.GetInt32(1),
+                reader.GetInt64(2),
+                reader.GetNullableString(3),
+                reader.GetNullableString(4),
+                reader.GetNullableString(5),
+                reader.GetNullableString(6)));
+        }
+        return rows;
     }
 
     private static IReadOnlyList<BridgePvpEventRecord> ReadPvpEvents(
@@ -160,6 +409,281 @@ public sealed class BridgeCharacterRepository(string databasePath)
                 reader.GetNullableString(16)));
         }
         return result;
+    }
+
+    private static IReadOnlyList<BridgeChatMessageRecord> ReadChatMessages(
+        SqliteConnection connection,
+        long characterId,
+        string kind,
+        string? sessionId = null,
+        string? participant = null,
+        int offset = 0,
+        int limit = 0)
+    {
+        using var command = connection.CreateCommand();
+        command.CommandText =
+            """
+            SELECT event_id, kind, occurred_at, sender, message, channel_name, session_id
+            FROM bridge_chat_messages
+            WHERE character_id = $characterId
+              AND kind = $kind
+              AND ($sessionId IS NULL OR session_id = $sessionId)
+              AND ($participant IS NULL
+                   OR COALESCE(NULLIF(channel_name, ''), NULLIF(sender, ''), 'Unknown') = $participant COLLATE NOCASE)
+            ORDER BY occurred_at DESC, id DESC
+            LIMIT $limit OFFSET $offset;
+            """;
+        command.Parameters.AddWithValue("$characterId", characterId);
+        command.Parameters.AddWithValue("$kind", kind);
+        command.AddNullable("$sessionId", sessionId);
+        command.AddNullable("$participant", participant);
+        command.Parameters.AddWithValue("$limit", limit <= 0 ? 50 : limit);
+        command.Parameters.AddWithValue("$offset", Math.Max(0, offset));
+        using var reader = command.ExecuteReader();
+        var rows = new List<(
+            string EventId,
+            string Kind,
+            long OccurredAt,
+            string? Sender,
+            string Message,
+            string? ChannelName,
+            string? SessionId)>();
+        while (reader.Read())
+        {
+            rows.Add((
+                reader.GetString(0),
+                reader.GetString(1),
+                reader.GetInt64(2),
+                reader.GetNullableString(3),
+                reader.GetString(4),
+                reader.GetNullableString(5),
+                reader.GetNullableString(6)));
+        }
+        reader.Close();
+
+        var classTokenCache = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
+        rows.Reverse();
+        return rows
+            .Select(row => new BridgeChatMessageRecord(
+                row.EventId,
+                row.Kind,
+                row.OccurredAt,
+                row.Sender,
+                ResolveSenderClassToken(connection, characterId, row.Sender, classTokenCache),
+                row.Message,
+                row.ChannelName,
+                row.SessionId))
+            .ToArray();
+    }
+
+    private static IReadOnlyList<BridgeChatMessageRecord> ReadCommonChatMessages(
+        SqliteConnection connection,
+        long characterId,
+        int offset,
+        int limit)
+    {
+        using var command = connection.CreateCommand();
+        command.CommandText =
+            """
+            WITH owner AS (
+                SELECT account_id, realm, guild_name
+                FROM bridge_characters
+                WHERE id = $characterId
+            )
+            SELECT * FROM (
+                SELECT m.event_id, m.kind, m.occurred_at, m.sender, m.message,
+                       m.channel_name, m.session_id, m.id
+                FROM bridge_chat_messages m
+                JOIN bridge_characters c ON c.id = m.character_id
+                JOIN owner o ON o.account_id = c.account_id
+                            AND o.realm = c.realm COLLATE NOCASE
+                WHERE m.kind IN ('world', 'say', 'yell')
+                UNION ALL
+                SELECT m.event_id, m.kind, m.occurred_at, m.sender, m.message,
+                       m.channel_name, m.session_id, m.id
+                FROM bridge_chat_messages m
+                JOIN bridge_characters c ON c.id = m.character_id
+                JOIN owner o ON o.account_id = c.account_id
+                            AND o.realm = c.realm COLLATE NOCASE
+                WHERE m.kind IN ('guild', 'officer')
+                  AND o.guild_name IS NOT NULL
+                  AND (
+                      m.channel_name = o.guild_name COLLATE NOCASE
+                      OR c.guild_name = o.guild_name COLLATE NOCASE
+                  )
+            )
+            ORDER BY occurred_at DESC, id DESC
+            LIMIT $limit OFFSET $offset;
+            """;
+        command.Parameters.AddWithValue("$characterId", characterId);
+        command.Parameters.AddWithValue("$limit", limit <= 0 ? 50 : limit);
+        command.Parameters.AddWithValue("$offset", Math.Max(0, offset));
+        using var reader = command.ExecuteReader();
+        var rows = new List<(
+            string EventId,
+            string Kind,
+            long OccurredAt,
+            string? Sender,
+            string Message,
+            string? ChannelName,
+            string? SessionId)>();
+        while (reader.Read())
+        {
+            rows.Add((
+                reader.GetString(0),
+                reader.GetString(1),
+                reader.GetInt64(2),
+                reader.GetNullableString(3),
+                reader.GetString(4),
+                reader.GetNullableString(5),
+                reader.GetNullableString(6)));
+        }
+        reader.Close();
+
+        var classTokenCache = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
+        rows.Reverse();
+        return rows
+            .Select(row => new BridgeChatMessageRecord(
+                row.EventId,
+                row.Kind,
+                row.OccurredAt,
+                row.Sender,
+                ResolveSenderClassToken(connection, characterId, row.Sender, classTokenCache),
+                row.Message,
+                row.ChannelName,
+                row.SessionId))
+            .ToArray();
+    }
+
+    private static string? ResolveSenderClassToken(
+        SqliteConnection connection,
+        long characterId,
+        string? sender,
+        Dictionary<string, string?> cache)
+    {
+        var name = NormalizeChatSenderName(sender);
+        if (string.IsNullOrWhiteSpace(name)) return null;
+        if (cache.TryGetValue(name, out var cached)) return cached;
+
+        using var command = connection.CreateCommand();
+        command.CommandText =
+            """
+            WITH owner AS (
+                SELECT account_id, realm
+                FROM bridge_characters
+                WHERE id = $characterId
+            )
+            SELECT class_token FROM (
+                SELECT c.class_token, 0 sort_order
+                FROM bridge_characters c
+                JOIN owner o ON o.account_id = c.account_id
+                WHERE c.name = $name COLLATE NOCASE
+                  AND c.realm = o.realm COLLATE NOCASE
+                  AND c.class_token IS NOT NULL
+                UNION ALL
+                SELECT m.class_token, 1 sort_order
+                FROM bridge_guild_members m
+                JOIN bridge_guilds g ON g.id = m.guild_id
+                JOIN owner o ON o.realm = g.realm COLLATE NOCASE
+                WHERE m.name = $name COLLATE NOCASE
+                  AND m.class_token IS NOT NULL
+                UNION ALL
+                SELECT s.class_token, 2 sort_order
+                FROM bridge_seen_characters s
+                JOIN owner o ON o.realm = s.realm COLLATE NOCASE
+                WHERE s.name = $name COLLATE NOCASE
+                  AND s.class_token IS NOT NULL
+            )
+            ORDER BY sort_order
+            LIMIT 1;
+            """;
+        command.Parameters.AddWithValue("$characterId", characterId);
+        command.Parameters.AddWithValue("$name", name);
+        var result = command.ExecuteScalar() as string;
+        cache[name] = result;
+        return result;
+    }
+
+    private static string? NormalizeChatSenderName(string? sender)
+    {
+        if (string.IsNullOrWhiteSpace(sender)) return null;
+        var value = sender.Trim();
+        var realmSeparator = value.IndexOf('-');
+        return realmSeparator > 0 ? value[..realmSeparator] : value;
+    }
+
+    private static IReadOnlyList<BridgeWhisperConversationRecord> ReadWhisperConversations(
+        SqliteConnection connection,
+        long characterId)
+    {
+        using var command = connection.CreateCommand();
+        command.CommandText =
+            """
+            SELECT COALESCE(NULLIF(channel_name, ''), NULLIF(sender, ''), 'Unknown') participant,
+                   COUNT(*) count,
+                   MAX(occurred_at) last_at
+            FROM bridge_chat_messages
+            WHERE character_id = $characterId AND kind = 'whisper'
+            GROUP BY COALESCE(NULLIF(channel_name, ''), NULLIF(sender, ''), 'Unknown')
+            ORDER BY last_at DESC;
+            """;
+        command.Parameters.AddWithValue("$characterId", characterId);
+        using var reader = command.ExecuteReader();
+        var rows = new List<(string Participant, int Count, long LastAt)>();
+        while (reader.Read())
+        {
+            rows.Add((reader.GetString(0), reader.GetInt32(1), reader.GetInt64(2)));
+        }
+        reader.Close();
+
+        return rows
+            .Select(row => new BridgeWhisperConversationRecord(
+                row.Participant,
+                row.Count,
+                row.LastAt,
+                []))
+            .ToArray();
+    }
+
+    private static IReadOnlyList<BridgeChatSessionRecord> ReadChatSessions(
+        SqliteConnection connection,
+        long characterId)
+    {
+        using var command = connection.CreateCommand();
+        command.CommandText =
+            """
+            SELECT s.session_id, s.kind, s.name, s.started_at, s.instance_name,
+                   s.instance_type, s.difficulty_name, s.group_size,
+                   COUNT(m.id), COALESCE(MAX(m.occurred_at), s.started_at)
+            FROM bridge_chat_sessions s
+            LEFT JOIN bridge_chat_messages m
+              ON m.character_id = s.character_id AND m.session_id = s.session_id
+            WHERE s.character_id = $characterId
+            GROUP BY s.session_id, s.kind, s.name, s.started_at, s.instance_name,
+                     s.instance_type, s.difficulty_name, s.group_size
+            ORDER BY s.started_at DESC, s.id DESC;
+            """;
+        command.Parameters.AddWithValue("$characterId", characterId);
+        using var reader = command.ExecuteReader();
+        var rows = new List<BridgeChatSessionRecord>();
+        while (reader.Read())
+        {
+            var sessionId = reader.GetString(0);
+            var kind = reader.GetString(1);
+            rows.Add(
+                new BridgeChatSessionRecord(
+                    sessionId,
+                    kind,
+                    reader.GetString(2),
+                    reader.GetInt64(3),
+                    reader.GetNullableString(4),
+                    reader.GetNullableString(5),
+                    reader.GetNullableString(6),
+                    reader.GetNullableInt32(7),
+                    reader.GetInt32(8),
+                    reader.GetInt64(9)));
+        }
+        return rows;
     }
 
     public BridgeGuildDetail? GetGuild(string realm, string name)
@@ -1482,6 +2006,9 @@ public sealed record BridgeCharacterDetail(
     public IReadOnlyList<BridgePvpEventRecord> Kills { get; init; } = [];
     public IReadOnlyList<BridgePvpEventRecord> Attackers { get; init; } = [];
     public IReadOnlyList<BridgePvpEventRecord> Deaths { get; init; } = [];
+    public IReadOnlyList<BridgeChatMessageRecord> WorldMessages { get; init; } = [];
+    public IReadOnlyList<BridgeWhisperConversationRecord> WhisperConversations { get; init; } = [];
+    public IReadOnlyList<BridgeChatSessionRecord> ChatSessions { get; init; } = [];
 }
 
 public sealed record BridgePvpEventRecord(
@@ -1537,6 +2064,256 @@ public sealed record BridgePvpEventRecord(
                 parts.Add($"{X.Value * 100:F1}%, {Y.Value * 100:F1}%");
             }
             return parts.Count == 0 ? "Локация неизвестна" : string.Join(" · ", parts);
+        }
+    }
+}
+
+public sealed record BridgeChatMessageRecord(
+    string EventId,
+    string Kind,
+    long OccurredAt,
+    string? Sender,
+    string? SenderClassToken,
+    string Message,
+    string? ChannelName,
+    string? SessionId)
+{
+    public string SenderText => string.IsNullOrWhiteSpace(Sender) ? "?" : Sender;
+    public string OccurredText =>
+        DateTimeOffset.FromUnixTimeSeconds(OccurredAt).ToLocalTime().ToString("HH:mm");
+    public string DisplayText => $"[{OccurredText}] {SenderText}: {Message}";
+    public IReadOnlyList<BridgeChatTextSegment> Segments => BuildSegments();
+    private string? ChannelLabel => Kind switch
+    {
+        "world" => string.IsNullOrWhiteSpace(ChannelName) ? "Мир" : ChannelName,
+        "guild" => "Гильдия",
+        "officer" => "Офицеры",
+        "say" => "Сказать",
+        "yell" => "Крик",
+        _ => null
+    };
+
+    private string ChannelColor => Kind switch
+    {
+        "guild" => "#40FF40",
+        "officer" => "#00C000",
+        "say" => "#FFFFFF",
+        "yell" => "#FF4040",
+        _ => "#FFD100"
+    };
+
+    public string SenderColor => SenderClassToken switch
+    {
+        "DEATHKNIGHT" => "#C41E3A",
+        "DRUID" => "#FF7C0A",
+        "HUNTER" => "#AAD372",
+        "MAGE" => "#3FC7EB",
+        "MONK" => "#00FF98",
+        "PALADIN" => "#F48CBA",
+        "PRIEST" => "#FFFFFF",
+        "ROGUE" => "#FFF468",
+        "SHAMAN" => "#0070DD",
+        "WARLOCK" => "#8788EE",
+        "WARRIOR" => "#C69B6D",
+        _ => "#F2E6D8"
+    };
+
+    private static readonly Regex WowLinkRegex = new(
+        @"\|c(?<color>[0-9A-Fa-f]{8})\|H(?<link>[^|]+)\|h(?<label>.*?)\|h\|r|\|H(?<link2>[^|]+)\|h(?<label2>.*?)\|h",
+        RegexOptions.Compiled | RegexOptions.CultureInvariant);
+
+    private static readonly Regex TextChunkRegex = new(@"\S+\s*|\s+", RegexOptions.Compiled);
+
+    private IReadOnlyList<BridgeChatTextSegment> BuildSegments()
+    {
+        var segments = new List<BridgeChatTextSegment>
+        {
+            new(OccurredText + " ", "#FFD100", true)
+        };
+        if (ChannelLabel is { Length: > 0 } channelLabel)
+        {
+            segments.Add(new("[" + channelLabel + "] ", ChannelColor, true));
+        }
+        segments.AddRange([
+            new("[", SenderColor, true),
+            new(SenderText, SenderColor, true),
+            new("]: ", SenderColor, true)
+        ]);
+
+        AppendMessageSegments(segments, Message);
+        return segments;
+    }
+
+    private static void AppendMessageSegments(List<BridgeChatTextSegment> segments, string message)
+    {
+        if (string.IsNullOrEmpty(message)) return;
+
+        var offset = 0;
+        foreach (Match match in WowLinkRegex.Matches(message))
+        {
+            if (match.Index > offset)
+            {
+                AppendPlainTextSegments(segments, message[offset..match.Index]);
+            }
+
+            var color = match.Groups["color"].Success
+                ? ToAvaloniaColor(match.Groups["color"].Value)
+                : "#FFFFFF";
+            var label = match.Groups["label"].Success
+                ? match.Groups["label"].Value
+                : match.Groups["label2"].Value;
+
+            if (!string.IsNullOrEmpty(label))
+            {
+                segments.Add(new BridgeChatTextSegment(CleanWowText(label), color));
+            }
+
+            offset = match.Index + match.Length;
+        }
+
+        if (offset < message.Length)
+        {
+            AppendPlainTextSegments(segments, message[offset..]);
+        }
+    }
+
+    private static void AppendPlainTextSegments(List<BridgeChatTextSegment> segments, string text)
+    {
+        var cleaned = CleanWowText(text);
+        if (cleaned.Length == 0) return;
+
+        foreach (Match match in TextChunkRegex.Matches(cleaned))
+        {
+            if (match.Value.Length > 0)
+            {
+                segments.Add(new BridgeChatTextSegment(match.Value, "#F2E6D8"));
+            }
+        }
+    }
+
+    private static string CleanWowText(string text) =>
+        text.Replace("|r", string.Empty, StringComparison.Ordinal);
+
+    private static string ToAvaloniaColor(string wowArgb)
+    {
+        if (wowArgb.Length != 8) return "#FFFFFF";
+        return "#" + wowArgb[2..].ToUpperInvariant();
+    }
+}
+
+public sealed record BridgeChatSearchResultRecord(
+    BridgeChatMessageRecord Message,
+    string OwnerCharacter,
+    string Realm)
+{
+    public string ChannelText => Message.Kind switch
+    {
+        "world" => "world",
+        "guild" => "guild",
+        "officer" => "officer",
+        "whisper" => "whisper",
+        "party" => "party",
+        "raid" => "raid",
+        "instance" => "instance",
+        "say" => "say",
+        "yell" => "yell",
+        _ => Message.Kind
+    };
+
+    public string ContextText => $"{ChannelText} / {OwnerCharacter} / {Realm}";
+    public string OccurredText =>
+        DateTimeOffset.FromUnixTimeSeconds(Message.OccurredAt).ToLocalTime().ToString("dd.MM.yyyy HH:mm");
+    public string SenderColor => Message.SenderColor;
+}
+
+public sealed record BridgeWorldAuthorRecord(
+    string Name,
+    int MessageCount,
+    long LastAt,
+    string? LastMessage,
+    string? ClassName,
+    string? ClassToken,
+    string? GuildName)
+{
+    public string LastText =>
+        DateTimeOffset.FromUnixTimeSeconds(LastAt).ToLocalTime().ToString("dd.MM.yyyy HH:mm");
+
+    public string ClassColor => ClassToken switch
+    {
+        "DEATHKNIGHT" => "#C41E3A",
+        "DRUID" => "#FF7C0A",
+        "HUNTER" => "#AAD372",
+        "MAGE" => "#3FC7EB",
+        "MONK" => "#00FF98",
+        "PALADIN" => "#F48CBA",
+        "PRIEST" => "#F5F5F5",
+        "ROGUE" => "#FFF468",
+        "SHAMAN" => "#0070DD",
+        "WARLOCK" => "#8788EE",
+        "WARRIOR" => "#C69B6D",
+        _ => "#F0F3F7"
+    };
+
+    public string MetaText
+    {
+        get
+        {
+            var parts = new List<string>();
+            if (!string.IsNullOrWhiteSpace(ClassName)) parts.Add(ClassName);
+            if (!string.IsNullOrWhiteSpace(GuildName)) parts.Add($"<{GuildName}>");
+            parts.Add($"{MessageCount:N0} msg");
+            parts.Add(LastText);
+            return string.Join(" / ", parts);
+        }
+    }
+}
+
+public sealed record BridgeChatTextSegment(string Text, string Color, bool IsBold = false);
+
+public sealed record BridgeWhisperConversationRecord(
+    string Participant,
+    int MessageCount,
+    long LastAt,
+    IReadOnlyList<BridgeChatMessageRecord> Messages)
+{
+    public string Title => Participant;
+    public string Summary => $"{MessageCount:N0} messages · {LastText}";
+    public string LastText =>
+        DateTimeOffset.FromUnixTimeSeconds(LastAt).ToLocalTime().ToString("g");
+}
+
+public sealed record BridgeChatSessionRecord(
+    string SessionId,
+    string Kind,
+    string Name,
+    long StartedAt,
+    string? InstanceName,
+    string? InstanceType,
+    string? DifficultyName,
+    int? GroupSize,
+    int MessageCount,
+    long LastAt)
+{
+    public IReadOnlyList<BridgeChatMessageRecord> Messages { get; init; } = [];
+    public string KindText => Kind switch
+    {
+        "party" => "Group",
+        "raid" => "Raid",
+        "instance" => "Dungeon",
+        _ => Kind
+    };
+    public string Title => string.IsNullOrWhiteSpace(InstanceName) ? Name : InstanceName;
+    public string StartedText =>
+        DateTimeOffset.FromUnixTimeSeconds(StartedAt).ToLocalTime().ToString("g");
+    public string Summary
+    {
+        get
+        {
+            var parts = new List<string> { KindText, StartedText };
+            if (!string.IsNullOrWhiteSpace(DifficultyName)) parts.Add(DifficultyName);
+            if (GroupSize is > 0) parts.Add($"{GroupSize} players");
+            parts.Add($"{MessageCount:N0} messages");
+            return string.Join(" · ", parts);
         }
     }
 }

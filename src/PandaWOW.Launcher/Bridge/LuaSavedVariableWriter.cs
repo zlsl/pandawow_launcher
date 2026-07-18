@@ -19,6 +19,13 @@ internal static partial class LuaSavedVariableWriter
             notesJson,
             rawValue: false);
 
+    public static void WriteDebug(string filePath, bool enabled) =>
+        WriteVariable(
+            filePath,
+            LuaSavedVariableReader.DebugVariableName,
+            enabled ? "true" : "false",
+            rawValue: true);
+
     private static void WriteVariable(
         string filePath,
         string variableName,

@@ -1,7 +1,15 @@
 using System.Collections.ObjectModel;
+using System.Diagnostics;
 using System.Globalization;
+using System.Net;
+using System.Net.Sockets;
+using System.Text;
+using System.Threading;
 using System.Windows.Input;
+using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Layout;
+using Avalonia.Media;
 using Avalonia.Media.Imaging;
 using Avalonia.Threading;
 using PandaWOW.Launcher.Bridge;
@@ -30,6 +38,7 @@ public sealed class MainWindowViewModel : ViewModelBase
     private readonly LauncherRuntimeOptions _runtimeOptions;
     private readonly GameConfigurationService _gameConfigurationService;
     private readonly DxvkInstallService _dxvkInstallService;
+    private readonly XrayInstallService _xrayInstallService;
     private readonly AddonsInstallService _addonsInstallService;
     private readonly LoginDialogService _loginDialogService;
     private readonly CharactersWindowService _charactersWindowService;
@@ -44,6 +53,7 @@ public sealed class MainWindowViewModel : ViewModelBase
     private readonly LauncherUpdateService _launcherUpdateService;
     private readonly LauncherUpdateDialogService _launcherUpdateDialogService;
     private readonly OperationLogDialogService _operationLogDialogService;
+    private readonly LogonHealthService _logonHealthService;
     private Window? _ownerWindow;
     private string _launcherLanguage;
     private string _statusText = string.Empty;
@@ -53,9 +63,16 @@ public sealed class MainWindowViewModel : ViewModelBase
     private string _progressSummary = string.Empty;
     private double _fileProgress;
     private string _fileProgressSummary = string.Empty;
+    private string _clientHealthStatus = "Unknown";
+    private string _clientHealthDetail = string.Empty;
+    private string _lastClientOperationSummary = string.Empty;
+    private string _lastClientManifestReport = "No client check has completed yet.";
+    private string _gameSessionText = string.Empty;
+    private double? _smoothedBytesPerSecond;
     private bool _hasFileProgress;
     private bool _isBusy;
     private bool _showStatus;
+    private bool _isCompactMode;
     private bool _initialized;
     private bool _showWineUpdateButton;
     private string _wineUpdateButtonText = string.Empty;
@@ -70,8 +87,17 @@ public sealed class MainWindowViewModel : ViewModelBase
     private bool _enableDxvk;
     private bool _dxvkHud;
     private bool _transferGameData;
+    private bool _bridgeAddonDebug;
     private IReadOnlyList<GraphicsApiOption> _graphicsApiOptions;
     private GraphicsApiOption _selectedGraphicsApi;
+    private string _selectedLogonHost = LauncherLogonHosts.Default;
+    private VpnModeOption _selectedVpnMode;
+    private string _vpnSocks5Host = string.Empty;
+    private string _vpnSocks5Port = "1080";
+    private string _vpnSocks5Username = string.Empty;
+    private string _vpnSocks5Password = string.Empty;
+    private string _vpnXrayLink = string.Empty;
+    private string _vpnXrayExecutablePath = string.Empty;
     private string? _savedAccountLogin;
     private string _settingsMessage = string.Empty;
     private string _addonsStatusText = string.Empty;
@@ -87,6 +113,21 @@ public sealed class MainWindowViewModel : ViewModelBase
     private bool _suppressSelectionPersistence;
     private bool _isAccountMenuOpen;
     private string _lastErrorReport = string.Empty;
+    private string _logonHost = LogonHealthService.DefaultHost;
+    private string _logonHostText = LogonHealthService.DefaultHost;
+    private string _logonLatencyText = "…";
+    private string _logonStatusTooltip = string.Empty;
+    private IBrush _logonStatusBrush = new SolidColorBrush(Color.Parse("#F2A93B"));
+    private bool _isLogonChecking;
+    private int _logonHealthRequestVersion;
+    private int _operationProgressVersion;
+    private CancellationTokenSource? _logonHealthCancellation;
+    private Task? _logonHealthMonitorTask;
+    private bool _isWorldPingOpen;
+    private CancellationTokenSource? _worldPingCancellation;
+    private Task? _worldPingMonitorTask;
+    private DateTimeOffset? _gameSessionStartedAt;
+    private DispatcherTimer? _gameSessionTimer;
 
     public MainWindowViewModel(
         IPlatformService platformService,
@@ -97,6 +138,7 @@ public sealed class MainWindowViewModel : ViewModelBase
         LauncherRuntimeOptions runtimeOptions,
         GameConfigurationService gameConfigurationService,
         DxvkInstallService dxvkInstallService,
+        XrayInstallService xrayInstallService,
         AddonsInstallService addonsInstallService,
         LoginDialogService loginDialogService,
         CharactersWindowService charactersWindowService,
@@ -110,7 +152,8 @@ public sealed class MainWindowViewModel : ViewModelBase
         WebAccountRealmDialogService webAccountRealmDialogService,
         LauncherUpdateService launcherUpdateService,
         LauncherUpdateDialogService launcherUpdateDialogService,
-        OperationLogDialogService operationLogDialogService)
+        OperationLogDialogService operationLogDialogService,
+        LogonHealthService logonHealthService)
     {
         _platformService = platformService;
         _launcherService = launcherService;
@@ -120,6 +163,7 @@ public sealed class MainWindowViewModel : ViewModelBase
         _runtimeOptions = runtimeOptions;
         _gameConfigurationService = gameConfigurationService;
         _dxvkInstallService = dxvkInstallService;
+        _xrayInstallService = xrayInstallService;
         _addonsInstallService = addonsInstallService;
         _loginDialogService = loginDialogService;
         _charactersWindowService = charactersWindowService;
@@ -134,6 +178,7 @@ public sealed class MainWindowViewModel : ViewModelBase
         _launcherUpdateService = launcherUpdateService;
         _launcherUpdateDialogService = launcherUpdateDialogService;
         _operationLogDialogService = operationLogDialogService;
+        _logonHealthService = logonHealthService;
         _gameProcessService.ProcessChanged += OnGameProcessChanged;
         _launcherLanguage = runtimeOptions.LauncherLanguage;
         _text = LocalizationCatalog.GetText(_launcherLanguage);
@@ -150,17 +195,39 @@ public sealed class MainWindowViewModel : ViewModelBase
         _enableDxvk = runtimeOptions.EnableDxvk;
         _dxvkHud = runtimeOptions.DxvkHud;
         _transferGameData = runtimeOptions.TransferGameData;
+        _bridgeAddonDebug = runtimeOptions.BridgeAddonDebug;
         _graphicsApiOptions = GraphicsApiCatalog.CreateOptions(_text);
         _selectedGraphicsApi = GraphicsApiCatalog.Resolve(
             _graphicsApiOptions,
             runtimeOptions.GraphicsApi);
+        _selectedLogonHost = LauncherLogonHosts.Normalize(configurationStore.Current.LogonHost);
+        _logonHost = _selectedLogonHost;
+        _logonHostText = _selectedLogonHost;
+        _selectedVpnMode = ResolveVpnMode(configurationStore.Current.Vpn.Mode);
+        _vpnSocks5Host = configurationStore.Current.Vpn.Socks5Host;
+        _vpnSocks5Port = configurationStore.Current.Vpn.Socks5Port.ToString(CultureInfo.InvariantCulture);
+        _vpnSocks5Username = configurationStore.Current.Vpn.Socks5Username;
+        _vpnSocks5Password = configurationStore.Current.Vpn.Socks5Password;
+        _vpnXrayLink = configurationStore.Current.Vpn.XrayLink;
+        _vpnXrayExecutablePath = configurationStore.Current.Vpn.XrayExecutablePath;
 
         News = [];
         Addons = [];
         Accounts = [];
         Realms = [];
+        WorldServerPings =
+        [
+            new("PandaWoW Fun", "138.199.237.238", 12504),
+            new("PandaWoW x100", "138.199.237.238", 15700),
+            new("PandaWoW PTR", "138.199.237.238", 15260),
+            new("PandaWoW Fun [RU]", "81.163.22.214", 12504),
+            new("PandaWoW Fun [CN/KZ]", "213.148.5.34", 12504),
+            new("PandaWoW x100 [RU]", "81.163.22.214", 15700),
+            new("PandaWoW x100 [KZ]", "213.148.5.34", 15700)
+        ];
         ReloadAccounts();
         _selectedRealm = runtimeOptions.SelectedRealm;
+        SeedSelectedRealmOption();
 
         OpenWebsiteCommand = new RelayCommand(_ => Open(WebsiteUri));
         OpenForumCommand = new RelayCommand(_ => Open(ForumUri));
@@ -179,6 +246,13 @@ public sealed class MainWindowViewModel : ViewModelBase
         PlayCommand = new AsyncRelayCommand(
             HandlePrimaryActionAsync,
             () => !IsGameRunning);
+        Play64BitCommand = new AsyncRelayCommand(
+            () => LaunchWithBitnessAsync(use64BitClient: true),
+            () => !IsGameRunning && !IsBusy);
+        Play32BitCommand = new AsyncRelayCommand(
+            () => LaunchWithBitnessAsync(use64BitClient: false),
+            () => !IsGameRunning && !IsBusy);
+        ShowClientDetailsCommand = new AsyncRelayCommand(ShowClientDetailsAsync);
         CheckFilesCommand = new AsyncRelayCommand(() => RunOperationAsync(
             Text.FullCheck,
             (progress, cancellationToken) =>
@@ -201,6 +275,9 @@ public sealed class MainWindowViewModel : ViewModelBase
         PreviousNewsCommand = new RelayCommand(_ => MoveNews(-1));
         NextNewsCommand = new RelayCommand(_ => MoveNews(1));
         SaveSettingsCommand = new AsyncRelayCommand(SaveSettingsAsync);
+        UpdateXrayCommand = new AsyncRelayCommand(
+            HandleUpdateXrayAsync,
+            () => !IsBusy);
         UpdateAddonsCatalogCommand = new AsyncRelayCommand(HandleUpdateAddonsCatalogAsync);
         CancelOperationCommand = new RelayCommand(
             _ => _operationCancellation?.Cancel(),
@@ -208,12 +285,28 @@ public sealed class MainWindowViewModel : ViewModelBase
         ShowErrorDetailsCommand = new AsyncRelayCommand(
             ShowErrorDetailsAsync,
             () => HasErrorDetails);
+        ToggleCompactModeCommand = new RelayCommand(_ => IsCompactMode = !IsCompactMode);
+        RefreshLogonHealthCommand = new AsyncRelayCommand(
+            () => RefreshLogonHealthAsync(force: true),
+            () => !IsLogonChecking);
+        FullLogonHealthCommand = new AsyncRelayCommand(
+            () => RefreshLogonHealthAsync(force: true, fullLogin: true),
+            () => !IsLogonChecking);
+        ToggleWorldPingPanelCommand = new RelayCommand(_ =>
+            IsWorldPingOpen = !IsWorldPingOpen);
+        AutoRecommendNetworkCommand = new AsyncRelayCommand(
+            AutoRecommendNetworkAsync,
+            () => !IsBusy && !IsLogonChecking);
+        ShowNetworkDiagnosticsCommand = new AsyncRelayCommand(
+            ShowNetworkDiagnosticsAsync,
+            () => !IsBusy);
     }
 
     public ObservableCollection<NewsItem> News { get; }
     public ObservableCollection<AddonItemViewModel> Addons { get; }
     public ObservableCollection<LauncherAccountOption> Accounts { get; }
     public ObservableCollection<string> Realms { get; }
+    public ObservableCollection<WorldServerPingViewModel> WorldServerPings { get; }
     public Action? HideLauncherToTray { get; set; }
     public Action? RestoreLauncher { get; set; }
     public Action? ExitLauncher { get; set; }
@@ -221,6 +314,13 @@ public sealed class MainWindowViewModel : ViewModelBase
         LocalizationCatalog.LauncherLanguages;
     public IReadOnlyList<LanguageOption> GameLanguages =>
         LocalizationCatalog.GameLanguages;
+    public IReadOnlyList<string> LogonHosts => LauncherLogonHosts.All;
+    public IReadOnlyList<VpnModeOption> VpnModeOptions { get; } =
+    [
+        new(LauncherVpnModes.Disabled, "Выключен"),
+        new(LauncherVpnModes.Socks5, "SOCKS5"),
+        new(LauncherVpnModes.XrayLink, "Xray-ссылка")
+    ];
 
     public LauncherText Text
     {
@@ -277,25 +377,104 @@ public sealed class MainWindowViewModel : ViewModelBase
         set => SetProperty(ref _isAccountMenuOpen, value);
     }
 
+    public bool IsWorldPingOpen
+    {
+        get => _isWorldPingOpen;
+        set
+        {
+            if (!SetProperty(ref _isWorldPingOpen, value))
+            {
+                return;
+            }
+
+            if (value)
+            {
+                StartWorldPingMonitor();
+            }
+            else
+            {
+                StopWorldPingMonitor();
+            }
+        }
+    }
+
     public string? SelectedRealm
     {
         get => _selectedRealm;
         set
         {
-            if (!SetProperty(ref _selectedRealm, value)
-                || _suppressSelectionPersistence)
+            if (!SetProperty(ref _selectedRealm, value))
+            {
+                return;
+            }
+
+            RefreshSelectedWorldPing();
+            OnPropertyChanged(nameof(LaunchContextText));
+            if (_suppressSelectionPersistence)
             {
                 return;
             }
 
             _runtimeOptions.SelectedRealm = value;
+            _configurationStore.Current.SelectedRealm = value;
             SettingsMessage = string.Empty;
-            _ = _configurationStore.UpdateAsync(
-                configuration => configuration.SelectedRealm = value);
+            _ = PersistSelectedRealmAsync(value);
         }
     }
 
     public bool HasRealms => Realms.Count > 0;
+
+    public string LogonHostText
+    {
+        get => _logonHostText;
+        private set
+        {
+            if (SetProperty(ref _logonHostText, value))
+            {
+                OnPropertyChanged(nameof(LaunchContextText));
+            }
+        }
+    }
+
+    public string LogonLatencyText
+    {
+        get => _logonLatencyText;
+        private set => SetProperty(ref _logonLatencyText, value);
+    }
+
+    public IBrush LogonStatusBrush
+    {
+        get => _logonStatusBrush;
+        private set => SetProperty(ref _logonStatusBrush, value);
+    }
+
+    public string LogonStatusTooltip
+    {
+        get => _logonStatusTooltip;
+        private set => SetProperty(ref _logonStatusTooltip, value);
+    }
+
+    public bool IsLogonChecking
+    {
+        get => _isLogonChecking;
+        private set
+        {
+            if (!SetProperty(ref _isLogonChecking, value))
+            {
+                return;
+            }
+
+            if (RefreshLogonHealthCommand is AsyncRelayCommand command)
+            {
+                command.NotifyCanExecuteChanged();
+            }
+
+            if (FullLogonHealthCommand is AsyncRelayCommand fullCommand)
+            {
+                fullCommand.NotifyCanExecuteChanged();
+            }
+        }
+    }
 
     public LanguageOption SelectedLauncherLanguage
     {
@@ -396,6 +575,18 @@ public sealed class MainWindowViewModel : ViewModelBase
         }
     }
 
+    public bool BridgeAddonDebug
+    {
+        get => _bridgeAddonDebug;
+        set
+        {
+            if (SetProperty(ref _bridgeAddonDebug, value))
+            {
+                SettingsMessage = string.Empty;
+            }
+        }
+    }
+
     public bool CanEnableDxvkHud => EnableDxvk;
 
     public IReadOnlyList<GraphicsApiOption> GraphicsApiOptions => _graphicsApiOptions;
@@ -414,6 +605,119 @@ public sealed class MainWindowViewModel : ViewModelBase
             }
 
             if (SetProperty(ref _selectedGraphicsApi, value))
+            {
+                SettingsMessage = string.Empty;
+            }
+        }
+    }
+
+    public string SelectedLogonHost
+    {
+        get => _selectedLogonHost;
+        set
+        {
+            var normalized = LauncherLogonHosts.Normalize(value);
+            if (SetProperty(ref _selectedLogonHost, normalized))
+            {
+                _logonHost = normalized;
+                var (displayHost, _) = LogonHealthService.ParseHost(normalized);
+                LogonHostText = displayHost;
+                SettingsMessage = string.Empty;
+                _ = RefreshLogonHealthAsync(force: true);
+            }
+        }
+    }
+
+    public VpnModeOption SelectedVpnMode
+    {
+        get => _selectedVpnMode;
+        set
+        {
+            if (value is null)
+            {
+                return;
+            }
+
+            if (SetProperty(ref _selectedVpnMode, value))
+            {
+                SettingsMessage = string.Empty;
+                OnPropertyChanged(nameof(IsVpnEnabled));
+                OnPropertyChanged(nameof(IsSocks5VpnMode));
+                OnPropertyChanged(nameof(IsXrayVpnMode));
+            }
+        }
+    }
+
+    public bool IsVpnEnabled => SelectedVpnMode.Code != LauncherVpnModes.Disabled;
+    public bool IsSocks5VpnMode => SelectedVpnMode.Code == LauncherVpnModes.Socks5;
+    public bool IsXrayVpnMode => SelectedVpnMode.Code == LauncherVpnModes.XrayLink;
+
+    public string VpnSocks5Host
+    {
+        get => _vpnSocks5Host;
+        set
+        {
+            if (SetProperty(ref _vpnSocks5Host, value))
+            {
+                SettingsMessage = string.Empty;
+            }
+        }
+    }
+
+    public string VpnSocks5Port
+    {
+        get => _vpnSocks5Port;
+        set
+        {
+            if (SetProperty(ref _vpnSocks5Port, value))
+            {
+                SettingsMessage = string.Empty;
+            }
+        }
+    }
+
+    public string VpnSocks5Username
+    {
+        get => _vpnSocks5Username;
+        set
+        {
+            if (SetProperty(ref _vpnSocks5Username, value))
+            {
+                SettingsMessage = string.Empty;
+            }
+        }
+    }
+
+    public string VpnSocks5Password
+    {
+        get => _vpnSocks5Password;
+        set
+        {
+            if (SetProperty(ref _vpnSocks5Password, value))
+            {
+                SettingsMessage = string.Empty;
+            }
+        }
+    }
+
+    public string VpnXrayLink
+    {
+        get => _vpnXrayLink;
+        set
+        {
+            if (SetProperty(ref _vpnXrayLink, value))
+            {
+                SettingsMessage = string.Empty;
+            }
+        }
+    }
+
+    public string VpnXrayExecutablePath
+    {
+        get => _vpnXrayExecutablePath;
+        set
+        {
+            if (SetProperty(ref _vpnXrayExecutablePath, value))
             {
                 SettingsMessage = string.Empty;
             }
@@ -518,6 +822,55 @@ public sealed class MainWindowViewModel : ViewModelBase
 
     public bool ShowFileProgress => _hasFileProgress && IsBusy;
 
+    public string ClientHealthStatus
+    {
+        get => _clientHealthStatus;
+        private set => SetProperty(ref _clientHealthStatus, value);
+    }
+
+    public string ClientHealthDetail
+    {
+        get => _clientHealthDetail;
+        private set => SetProperty(ref _clientHealthDetail, value);
+    }
+
+    public string LastClientOperationSummary
+    {
+        get => _lastClientOperationSummary;
+        private set
+        {
+            if (SetProperty(ref _lastClientOperationSummary, value))
+            {
+                OnPropertyChanged(nameof(HasClientOperationSummary));
+            }
+        }
+    }
+
+    public bool HasClientOperationSummary =>
+        !string.IsNullOrWhiteSpace(LastClientOperationSummary);
+
+    public string LaunchContextText
+    {
+        get
+        {
+            var realm = string.IsNullOrWhiteSpace(SelectedRealm)
+                ? "realm: ?"
+                : $"realm: {SelectedRealm}";
+            var logon = string.IsNullOrWhiteSpace(LogonHostText)
+                ? "logon: ?"
+                : $"logon: {LogonHostText}";
+            return $"{realm} · {logon}";
+        }
+    }
+
+    public string GameSessionText
+    {
+        get => _gameSessionText;
+        private set => SetProperty(ref _gameSessionText, value);
+    }
+
+    public bool ShowGameSessionStatus => IsGameRunning;
+
     public bool IsBusy
     {
         get => _isBusy;
@@ -530,6 +883,18 @@ public sealed class MainWindowViewModel : ViewModelBase
                 if (CancelOperationCommand is RelayCommand cancelCommand)
                 {
                     cancelCommand.NotifyCanExecuteChanged();
+                }
+                if (UpdateXrayCommand is AsyncRelayCommand updateXrayCommand)
+                {
+                    updateXrayCommand.NotifyCanExecuteChanged();
+                }
+                if (Play64BitCommand is AsyncRelayCommand play64BitCommand)
+                {
+                    play64BitCommand.NotifyCanExecuteChanged();
+                }
+                if (Play32BitCommand is AsyncRelayCommand play32BitCommand)
+                {
+                    play32BitCommand.NotifyCanExecuteChanged();
                 }
             }
         }
@@ -546,9 +911,19 @@ public sealed class MainWindowViewModel : ViewModelBase
             }
 
             OnPropertyChanged(nameof(PlayButtonText));
+            OnPropertyChanged(nameof(ShowGameSessionStatus));
+            UpdateGameSessionTracking(value);
             if (PlayCommand is AsyncRelayCommand playCommand)
             {
                 playCommand.NotifyCanExecuteChanged();
+            }
+            if (Play64BitCommand is AsyncRelayCommand play64BitCommand)
+            {
+                play64BitCommand.NotifyCanExecuteChanged();
+            }
+            if (Play32BitCommand is AsyncRelayCommand play32BitCommand)
+            {
+                play32BitCommand.NotifyCanExecuteChanged();
             }
         }
     }
@@ -565,6 +940,37 @@ public sealed class MainWindowViewModel : ViewModelBase
         get => _showStatus;
         private set => SetProperty(ref _showStatus, value);
     }
+
+    public bool IsCompactMode
+    {
+        get => _isCompactMode;
+        set
+        {
+            if (!SetProperty(ref _isCompactMode, value))
+            {
+                return;
+            }
+
+            OnPropertyChanged(nameof(IsFullMode));
+            OnPropertyChanged(nameof(WindowWidth));
+            OnPropertyChanged(nameof(WindowHeight));
+            OnPropertyChanged(nameof(WindowMinWidth));
+            OnPropertyChanged(nameof(WindowMinHeight));
+            OnPropertyChanged(nameof(WindowMaxWidth));
+            OnPropertyChanged(nameof(WindowMaxHeight));
+            IsAccountMenuOpen = false;
+            IsWorldPingOpen = false;
+        }
+    }
+
+    public bool IsFullMode => !IsCompactMode;
+
+    public double WindowWidth => IsCompactMode ? 920 : 1200;
+    public double WindowHeight => IsCompactMode ? 220 : 720;
+    public double WindowMinWidth => WindowWidth;
+    public double WindowMinHeight => WindowHeight;
+    public double WindowMaxWidth => WindowWidth;
+    public double WindowMaxHeight => WindowHeight;
 
     public bool ShowProgress => IsBusy;
 
@@ -634,6 +1040,9 @@ public sealed class MainWindowViewModel : ViewModelBase
     public ICommand SettingsCommand { get; }
     public ICommand CharactersCommand { get; }
     public ICommand PlayCommand { get; }
+    public ICommand Play64BitCommand { get; }
+    public ICommand Play32BitCommand { get; }
+    public ICommand ShowClientDetailsCommand { get; }
     public ICommand CheckFilesCommand { get; }
     public ICommand UpdateCommand { get; }
     public ICommand RepairCommand { get; }
@@ -644,9 +1053,16 @@ public sealed class MainWindowViewModel : ViewModelBase
     public ICommand PreviousNewsCommand { get; }
     public ICommand NextNewsCommand { get; }
     public ICommand SaveSettingsCommand { get; }
+    public ICommand UpdateXrayCommand { get; }
     public ICommand UpdateAddonsCatalogCommand { get; }
     public ICommand CancelOperationCommand { get; }
     public ICommand ShowErrorDetailsCommand { get; }
+    public ICommand ToggleCompactModeCommand { get; }
+    public ICommand RefreshLogonHealthCommand { get; }
+    public ICommand FullLogonHealthCommand { get; }
+    public ICommand ToggleWorldPingPanelCommand { get; }
+    public ICommand AutoRecommendNetworkCommand { get; }
+    public ICommand ShowNetworkDiagnosticsCommand { get; }
 
     public bool HasErrorDetails => !string.IsNullOrWhiteSpace(_lastErrorReport);
 
@@ -669,7 +1085,502 @@ public sealed class MainWindowViewModel : ViewModelBase
             (progress, cancellationToken) =>
                 _launcherService.CheckFilesAsync(progress, cancellationToken: cancellationToken));
         await Task.WhenAll(newsTask, realmsTask);
+        StartLogonHealthMonitor();
     }
+
+    public void StopLogonHealthMonitor()
+    {
+        _logonHealthCancellation?.Cancel();
+        _logonHealthCancellation?.Dispose();
+        _logonHealthCancellation = null;
+        _logonHealthMonitorTask = null;
+        StopWorldPingMonitor();
+    }
+
+    private void StartLogonHealthMonitor()
+    {
+        if (_logonHealthCancellation is not null)
+        {
+            return;
+        }
+
+        _logonHealthCancellation = new CancellationTokenSource();
+        var token = _logonHealthCancellation.Token;
+        _logonHealthMonitorTask = Task.Run(() => RunLogonHealthMonitorAsync(token), token);
+    }
+
+    private async Task RunLogonHealthMonitorAsync(CancellationToken cancellationToken)
+    {
+        try
+        {
+            await RefreshLogonHealthAsync(force: false, cancellationToken: cancellationToken);
+            using var timer = new PeriodicTimer(TimeSpan.FromSeconds(60));
+            while (await timer.WaitForNextTickAsync(cancellationToken))
+            {
+                await RefreshLogonHealthAsync(force: false, cancellationToken: cancellationToken);
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            // Monitor stopped with the main window.
+        }
+        catch (Exception error)
+        {
+            LauncherLog.Error("LogonHealth", "Logon health monitor failed.", error);
+        }
+    }
+
+    private void StartWorldPingMonitor()
+    {
+        if (_worldPingCancellation is not null)
+        {
+            return;
+        }
+
+        RefreshSelectedWorldPing();
+        _worldPingCancellation = new CancellationTokenSource();
+        var token = _worldPingCancellation.Token;
+        _worldPingMonitorTask = Task.Run(() => RunWorldPingMonitorAsync(token), token);
+    }
+
+    private void StopWorldPingMonitor()
+    {
+        _worldPingCancellation?.Cancel();
+        _worldPingCancellation?.Dispose();
+        _worldPingCancellation = null;
+        _worldPingMonitorTask = null;
+    }
+
+    private async Task RunWorldPingMonitorAsync(CancellationToken cancellationToken)
+    {
+        try
+        {
+            while (!cancellationToken.IsCancellationRequested)
+            {
+                var results = await Task.WhenAll(
+                    WorldServerPings.Select(server =>
+                        PingWorldServerAsync(server.Host, server.Port, cancellationToken)));
+
+                await Dispatcher.UIThread.InvokeAsync(() =>
+                {
+                    for (var i = 0; i < WorldServerPings.Count; i++)
+                    {
+                        WorldServerPings[i].UpdateLatency(results[i]);
+                    }
+                });
+
+                await Task.Delay(TimeSpan.FromSeconds(2), cancellationToken);
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            // Popup closed.
+        }
+        catch (Exception error)
+        {
+            LauncherLog.Warning("WorldPing", $"World ping monitor stopped: {error.Message}");
+            await Dispatcher.UIThread.InvokeAsync(() =>
+            {
+                foreach (var server in WorldServerPings)
+                {
+                    server.UpdateLatency(null);
+                }
+            });
+        }
+    }
+
+    private static async Task<int?> PingWorldServerAsync(
+        string host,
+        int port,
+        CancellationToken cancellationToken)
+    {
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeout.CancelAfter(TimeSpan.FromMilliseconds(1500));
+        var stopwatch = Stopwatch.StartNew();
+
+        try
+        {
+            using var client = new TcpClient();
+            await client.ConnectAsync(host, port, timeout.Token);
+            stopwatch.Stop();
+            return (int)Math.Clamp(stopwatch.ElapsedMilliseconds, 0, int.MaxValue);
+        }
+        catch (Exception error) when (
+            error is SocketException
+                or IOException
+                or ObjectDisposedException
+                or OperationCanceledException)
+        {
+            return null;
+        }
+    }
+
+    private async Task AutoRecommendNetworkAsync()
+    {
+        StatusText = "Network recommendation";
+        StatusDetail = "Checking logon/world endpoints...";
+        ShowStatus = true;
+
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(8));
+        var logonResults = await Task.WhenAll(
+            LauncherLogonHosts.All.Select(host =>
+            {
+                var (parsedHost, parsedPort) = LogonHealthService.ParseHost(host);
+                return ProbeEndpointAsync("logon", host, parsedHost, parsedPort, timeout.Token);
+            }));
+        var worldResults = await Task.WhenAll(
+            WorldServerPings.Select(server =>
+                ProbeEndpointAsync("world", server.Name, server.Host, server.Port, timeout.Token)));
+
+        var bestLogon = logonResults
+            .Where(result => result.IsTcpOnline)
+            .OrderBy(result => result.TcpLatencyMs)
+            .FirstOrDefault();
+        var bestWorld = SelectBestWorldRecommendation(worldResults);
+
+        var builder = BuildNetworkDiagnosticsReport(logonResults, worldResults);
+        if (bestLogon is not null)
+        {
+            SelectedLogonHost = bestLogon.Name;
+            await _configurationStore.UpdateAsync(configuration =>
+                configuration.LogonHost = LauncherLogonHosts.Normalize(bestLogon.Name));
+        }
+
+        StatusText = "Network recommendation";
+        StatusDetail = bestLogon is null
+            ? "No online logon endpoint found."
+            : $"Best logon: {bestLogon.Name} ({bestLogon.TcpLatencyMs} ms)"
+              + (bestWorld is null ? string.Empty : $" / world: {bestWorld.Name} ({bestWorld.TcpLatencyMs} ms)");
+        ShowStatus = true;
+
+        if (_ownerWindow is not null)
+        {
+            await _operationLogDialogService.ShowAsync(
+                _ownerWindow,
+                "Network recommendation",
+                builder,
+                Text.CopyErrorLog,
+                Text.CloseErrorLog);
+        }
+    }
+
+    private async Task ShowNetworkDiagnosticsAsync()
+    {
+        if (_ownerWindow is null)
+        {
+            return;
+        }
+
+        StatusText = "Network diagnostics";
+        StatusDetail = "Checking DNS/TCP...";
+        ShowStatus = true;
+
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        var logonResults = await Task.WhenAll(
+            LauncherLogonHosts.All.Select(host =>
+            {
+                var (parsedHost, parsedPort) = LogonHealthService.ParseHost(host);
+                return ProbeEndpointAsync("logon", host, parsedHost, parsedPort, timeout.Token);
+            }));
+        var worldResults = await Task.WhenAll(
+            WorldServerPings.Select(server =>
+                ProbeEndpointAsync("world", server.Name, server.Host, server.Port, timeout.Token)));
+
+        StatusText = "Network diagnostics";
+        StatusDetail = "DNS/TCP report is ready.";
+        ShowStatus = true;
+
+        await _operationLogDialogService.ShowAsync(
+            _ownerWindow,
+            "DNS/TCP diagnostics",
+            BuildNetworkDiagnosticsReport(logonResults, worldResults),
+            Text.CopyErrorLog,
+            Text.CloseErrorLog);
+    }
+
+    private NetworkProbeResult? SelectBestWorldRecommendation(
+        IEnumerable<NetworkProbeResult> worldResults)
+    {
+        var selected = NormalizeRealmOption(SelectedRealm ?? string.Empty);
+        var online = worldResults
+            .Where(result => result.IsTcpOnline)
+            .ToList();
+        if (online.Count == 0)
+        {
+            return null;
+        }
+
+        var selectedRealmResults = online
+            .Where(result => !string.IsNullOrWhiteSpace(selected)
+                             && NormalizeRealmOption(result.Name)
+                                 .Contains(selected, StringComparison.OrdinalIgnoreCase))
+            .ToList();
+        return (selectedRealmResults.Count > 0 ? selectedRealmResults : online)
+            .OrderBy(result => result.TcpLatencyMs)
+            .FirstOrDefault();
+    }
+
+    private static async Task<NetworkProbeResult> ProbeEndpointAsync(
+        string kind,
+        string name,
+        string host,
+        int port,
+        CancellationToken cancellationToken)
+    {
+        var dnsWatch = Stopwatch.StartNew();
+        string[] addresses = [];
+        string? dnsError = null;
+        try
+        {
+            addresses = (await Dns.GetHostAddressesAsync(host, cancellationToken))
+                .Select(address => address.ToString())
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToArray();
+        }
+        catch (Exception error) when (
+            error is SocketException
+                or OperationCanceledException)
+        {
+            dnsError = error.Message;
+        }
+        finally
+        {
+            dnsWatch.Stop();
+        }
+
+        var tcpWatch = Stopwatch.StartNew();
+        string? tcpError = null;
+        int? latency = null;
+        try
+        {
+            using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            linked.CancelAfter(TimeSpan.FromMilliseconds(1800));
+            using var client = new TcpClient();
+            await client.ConnectAsync(host, port, linked.Token);
+            tcpWatch.Stop();
+            latency = (int)Math.Clamp(tcpWatch.ElapsedMilliseconds, 0, int.MaxValue);
+        }
+        catch (Exception error) when (
+            error is SocketException
+                or IOException
+                or ObjectDisposedException
+                or OperationCanceledException)
+        {
+            tcpWatch.Stop();
+            tcpError = error.Message;
+        }
+
+        return new NetworkProbeResult(
+            kind,
+            name,
+            host,
+            port,
+            addresses,
+            dnsError,
+            (int)Math.Clamp(dnsWatch.ElapsedMilliseconds, 0, int.MaxValue),
+            latency,
+            tcpError);
+    }
+
+    private string BuildNetworkDiagnosticsReport(
+        IReadOnlyCollection<NetworkProbeResult> logonResults,
+        IReadOnlyCollection<NetworkProbeResult> worldResults)
+    {
+        var bestLogon = logonResults
+            .Where(result => result.IsTcpOnline)
+            .OrderBy(result => result.TcpLatencyMs)
+            .FirstOrDefault();
+        var bestWorld = SelectBestWorldRecommendation(worldResults);
+        var builder = new StringBuilder()
+            .AppendLine("Network diagnostics")
+            .AppendLine($"Generated: {DateTimeOffset.Now:yyyy-MM-dd HH:mm:ss zzz}")
+            .AppendLine($"Selected logon: {SelectedLogonHost}")
+            .AppendLine($"Selected realm: {SelectedRealm}")
+            .AppendLine()
+            .AppendLine("Recommendation")
+            .AppendLine(bestLogon is null
+                ? "Best logon: none online"
+                : $"Best logon: {bestLogon.Name} / {bestLogon.TcpLatencyMs} ms / {bestLogon.Endpoint}")
+            .AppendLine(bestWorld is null
+                ? "Best world: none online"
+                : $"Best world: {bestWorld.Name} / {bestWorld.TcpLatencyMs} ms / {bestWorld.Endpoint}")
+            .AppendLine();
+
+        AppendProbeGroup(builder, "Logon endpoints", logonResults);
+        AppendProbeGroup(builder, "World endpoints", worldResults);
+        return builder.ToString();
+    }
+
+    private static void AppendProbeGroup(
+        StringBuilder builder,
+        string title,
+        IEnumerable<NetworkProbeResult> results)
+    {
+        builder.AppendLine(title);
+        foreach (var result in results.OrderBy(item => item.Kind).ThenBy(item => item.Name))
+        {
+            builder
+                .AppendLine($"- {result.Name} ({result.Endpoint})")
+                .AppendLine($"  DNS: {(result.IsDnsResolved ? "ok" : "failed")} / {result.DnsLatencyMs} ms"
+                            + (result.DnsError is null ? string.Empty : $" / {result.DnsError}"))
+                .AppendLine($"  IP: {(result.Addresses.Count == 0 ? "<none>" : string.Join(", ", result.Addresses))}")
+                .AppendLine($"  TCP: {(result.IsTcpOnline ? "ok" : "failed")}"
+                            + (result.TcpLatencyMs is null ? string.Empty : $" / {result.TcpLatencyMs} ms")
+                            + (result.TcpError is null ? string.Empty : $" / {result.TcpError}"));
+        }
+        builder.AppendLine();
+    }
+
+    private async Task RefreshLogonHealthAsync(
+        bool force,
+        bool fullLogin = false,
+        CancellationToken cancellationToken = default)
+    {
+        if (IsLogonChecking && !force)
+        {
+            return;
+        }
+
+        var requestVersion = Interlocked.Increment(ref _logonHealthRequestVersion);
+        var host = LauncherLogonHosts.Normalize(_selectedLogonHost);
+        await Dispatcher.UIThread.InvokeAsync(() =>
+        {
+            IsLogonChecking = true;
+            var (displayHost, _) = LogonHealthService.ParseHost(host);
+            LogonHostText = displayHost;
+            LogonLatencyText = "…";
+            LogonStatusBrush = new SolidColorBrush(Color.Parse("#F2A93B"));
+            LogonStatusTooltip = Text.LogonStatusChecking;
+        });
+
+        try
+        {
+            if (string.IsNullOrWhiteSpace(host))
+            {
+                host = LogonHealthService.DefaultHost;
+            }
+
+            _logonHost = host;
+            var (displayHost, _) = LogonHealthService.ParseHost(host);
+            var result = fullLogin
+                ? await CheckFullLogonHealthAsync(host, cancellationToken)
+                : await _logonHealthService.CheckAsync(host, cancellationToken);
+            await Dispatcher.UIThread.InvokeAsync(() =>
+            {
+                if (requestVersion == Volatile.Read(ref _logonHealthRequestVersion))
+                {
+                    ApplyLogonHealthResult(result, displayHost);
+                }
+            });
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception error)
+        {
+            LauncherLog.Error("LogonHealth", "Logon health check failed.", error);
+            await Dispatcher.UIThread.InvokeAsync(() =>
+            {
+                if (requestVersion != Volatile.Read(ref _logonHealthRequestVersion))
+                {
+                    return;
+                }
+
+                var (displayHost, _) = LogonHealthService.ParseHost(_logonHost);
+                LogonHostText = displayHost;
+                LogonLatencyText = "—";
+                LogonStatusBrush = new SolidColorBrush(Color.Parse("#E05555"));
+                LogonStatusTooltip = $"{displayHost} · {Text.LogonStatusOffline}";
+            });
+        }
+        finally
+        {
+            await Dispatcher.UIThread.InvokeAsync(() =>
+            {
+                if (requestVersion == Volatile.Read(ref _logonHealthRequestVersion))
+                {
+                    IsLogonChecking = false;
+                }
+            });
+        }
+    }
+
+    private async Task<LogonHealthResult> CheckFullLogonHealthAsync(
+        string host,
+        CancellationToken cancellationToken)
+    {
+        if (!AccountCredentials.TryDecrypt(
+                _configurationStore.Current,
+                _credentialProtector,
+                out var login,
+                out var password))
+        {
+            var (parsedHost, parsedPort) = LogonHealthService.ParseHost(host);
+            return new LogonHealthResult(
+                false,
+                null,
+                parsedHost,
+                parsedPort,
+                LogonAuthResult.CredentialsUnavailable,
+                Text.LoginValidationError);
+        }
+
+        return await _logonHealthService.CheckLoginAsync(
+            host,
+            login,
+            password,
+            SelectedRealm,
+            cancellationToken);
+    }
+
+    private void ApplyLogonHealthResult(LogonHealthResult result, string displayHost)
+    {
+        LogonHostText = displayHost;
+        if (result.IsOnline && result.LatencyMs is int latency)
+        {
+            LogonLatencyText = $"{latency} ms";
+            LogonStatusBrush = new SolidColorBrush(Color.Parse("#3ECC6E"));
+            var authLabel = FormatLogonAuthResult(result.AuthResult);
+            var onlineDetail = string.IsNullOrWhiteSpace(result.ErrorMessage)
+                ? authLabel
+                : $"{authLabel}: {result.ErrorMessage}";
+            LogonStatusTooltip =
+                $"{displayHost} · {latency} ms · BNet {LogonHealthService.ClientVersion} · {onlineDetail}";
+            return;
+        }
+
+        LogonLatencyText = "—";
+        LogonStatusBrush = new SolidColorBrush(Color.Parse("#E05555"));
+        var detail = result.AuthResult switch
+        {
+            LogonAuthResult.Timeout => Text.LogonStatusTimeout,
+            LogonAuthResult.CredentialsUnavailable => Text.LoginValidationError,
+            LogonAuthResult.ConnectionFailed => Text.LogonStatusOffline,
+            _ => FormatLogonAuthResult(result.AuthResult)
+        };
+        LogonStatusTooltip = string.IsNullOrWhiteSpace(result.ErrorMessage)
+            ? $"{displayHost} · {detail}"
+            : $"{displayHost} · {detail}: {result.ErrorMessage}";
+    }
+
+    private string FormatLogonAuthResult(LogonAuthResult authResult) =>
+        authResult switch
+        {
+            LogonAuthResult.Success => Text.LogonAuthOk,
+            LogonAuthResult.Challenge => Text.LogonAuthOk,
+            LogonAuthResult.UnknownAccount => Text.LogonAuthUnknownAccount,
+            LogonAuthResult.IncorrectPassword => Text.LogonAuthIncorrectPassword,
+            LogonAuthResult.Banned => Text.LogonAuthBanned,
+            LogonAuthResult.Suspended => Text.LogonAuthSuspended,
+            LogonAuthResult.VersionInvalid => Text.LogonAuthVersionInvalid,
+            LogonAuthResult.VersionUpdate => Text.LogonAuthVersionUpdate,
+            LogonAuthResult.AlreadyOnline => Text.LogonAuthAlreadyOnline,
+            LogonAuthResult.CredentialsUnavailable => Text.LoginValidationError,
+            LogonAuthResult.InvalidProtocol => Text.LogonAuthInvalidProtocol,
+            LogonAuthResult.UnexpectedResponse => Text.LogonAuthUnexpectedResponse,
+            _ => Text.LogonAuthOk
+        };
 
     private async Task LoadRealmsAsync()
     {
@@ -682,11 +1593,13 @@ public sealed class MainWindowViewModel : ViewModelBase
             {
                 Realms.Add(realm);
             }
-            var configured = _configurationStore.Current.SelectedRealm;
-            SelectedRealm = Realms.FirstOrDefault(realm =>
-                                realm.Equals(configured, StringComparison.OrdinalIgnoreCase))
+            var configured = _configurationStore.Current.SelectedRealm
+                             ?? _runtimeOptions.SelectedRealm
+                             ?? SelectedRealm;
+            SelectedRealm = FindRealmOption(configured)
                             ?? Realms.FirstOrDefault();
             _runtimeOptions.SelectedRealm = SelectedRealm;
+            RefreshSelectedWorldPing();
             OnPropertyChanged(nameof(HasRealms));
         }
         catch (Exception error)
@@ -698,11 +1611,82 @@ public sealed class MainWindowViewModel : ViewModelBase
             _suppressSelectionPersistence = false;
         }
         if (SelectedRealm is not null
-            && string.IsNullOrWhiteSpace(_configurationStore.Current.SelectedRealm))
+            && !string.Equals(
+                _configurationStore.Current.SelectedRealm,
+                SelectedRealm,
+                StringComparison.Ordinal))
         {
             await _configurationStore.UpdateAsync(
                 configuration => configuration.SelectedRealm = SelectedRealm);
         }
+    }
+
+    private string? FindRealmOption(string? configured)
+    {
+        if (string.IsNullOrWhiteSpace(configured))
+        {
+            return null;
+        }
+
+        var normalized = NormalizeRealmOption(configured);
+        return Realms.FirstOrDefault(realm =>
+                   realm.Equals(configured, StringComparison.OrdinalIgnoreCase))
+               ?? Realms.FirstOrDefault(realm =>
+                   NormalizeRealmOption(realm).Equals(
+                       normalized,
+                       StringComparison.OrdinalIgnoreCase));
+    }
+
+    private void SeedSelectedRealmOption()
+    {
+        var configured = _configurationStore.Current.SelectedRealm
+                         ?? _runtimeOptions.SelectedRealm;
+        if (string.IsNullOrWhiteSpace(configured))
+        {
+            return;
+        }
+
+        _selectedRealm = configured;
+        if (!Realms.Any(realm =>
+                realm.Equals(configured, StringComparison.OrdinalIgnoreCase)))
+        {
+            Realms.Add(configured);
+            OnPropertyChanged(nameof(HasRealms));
+        }
+
+        RefreshSelectedWorldPing();
+        OnPropertyChanged(nameof(SelectedRealm));
+    }
+
+    private static string NormalizeRealmOption(string value)
+    {
+        var builder = new StringBuilder(value.Length);
+        foreach (var ch in value)
+        {
+            if (char.IsLetterOrDigit(ch))
+            {
+                builder.Append(char.ToUpperInvariant(ch));
+            }
+        }
+
+        return builder.ToString();
+    }
+
+    private void RefreshSelectedWorldPing()
+    {
+        var selected = NormalizeRealmOption(SelectedRealm ?? string.Empty);
+        foreach (var server in WorldServerPings)
+        {
+            server.IsSelected = !string.IsNullOrWhiteSpace(selected)
+                                && NormalizeRealmOption(server.Name)
+                                    .Equals(selected, StringComparison.OrdinalIgnoreCase);
+        }
+    }
+
+    private async Task PersistSelectedRealmAsync(string? selectedRealm)
+    {
+        await _configurationStore.UpdateAsync(
+            configuration => configuration.SelectedRealm = selectedRealm);
     }
 
     private void OpenCharacters()
@@ -1298,10 +2282,17 @@ public sealed class MainWindowViewModel : ViewModelBase
         var use32BitClient = !Use64BitClient;
         var graphicsApi = SelectedGraphicsApi.Code;
         var selectedRealm = SelectedRealm;
+        var logonHost = LauncherLogonHosts.Normalize(SelectedLogonHost);
+        if (!TryBuildVpnConfiguration(out var vpnConfiguration, out var vpnError))
+        {
+            SettingsMessage = vpnError;
+            return;
+        }
 
         await _gameConfigurationService.WriteLocaleAsync(
             _runtimeOptions.GameDirectory,
-            gameLanguage);
+            gameLanguage,
+            logonHost);
         await _dxvkInstallService.UpdateAndSynchronizeAsync(
             _runtimeOptions.GameDirectory,
             EnableDxvk,
@@ -1312,6 +2303,12 @@ public sealed class MainWindowViewModel : ViewModelBase
         BridgeAddonInstaller.Synchronize(
             _runtimeOptions.GameDirectory,
             TransferGameData);
+        if (TransferGameData)
+        {
+            BridgeDebugSettingsSynchronizer.Synchronize(
+                _runtimeOptions.GameDirectory,
+                BridgeAddonDebug);
+        }
         await _configurationStore.UpdateAsync(
             configuration =>
             {
@@ -1323,7 +2320,10 @@ public sealed class MainWindowViewModel : ViewModelBase
                 configuration.EnableDxvk = EnableDxvk;
                 configuration.DxvkHud = DxvkHud;
                 configuration.TransferGameData = TransferGameData;
+                configuration.BridgeAddonDebug = BridgeAddonDebug;
                 configuration.SelectedRealm = selectedRealm;
+                configuration.LogonHost = logonHost;
+                configuration.Vpn = vpnConfiguration;
             });
 
         _runtimeOptions.LauncherLanguage = launcherLanguage;
@@ -1334,7 +2334,9 @@ public sealed class MainWindowViewModel : ViewModelBase
         _runtimeOptions.EnableDxvk = EnableDxvk;
         _runtimeOptions.DxvkHud = DxvkHud;
         _runtimeOptions.TransferGameData = TransferGameData;
+        _runtimeOptions.BridgeAddonDebug = BridgeAddonDebug;
         _runtimeOptions.SelectedRealm = selectedRealm;
+        SelectedLogonHost = logonHost;
         var launcherLanguageChanged = !_launcherLanguage.Equals(
             launcherLanguage,
             StringComparison.OrdinalIgnoreCase);
@@ -1350,11 +2352,74 @@ public sealed class MainWindowViewModel : ViewModelBase
             $"Settings saved. Launcher={launcherLanguage}, Game={gameLanguage}, "
             + $"Use64BitClient={Use64BitClient}, EnableConsole={EnableConsole}, "
             + $"GraphicsApi={graphicsApi}, EnableDxvk={EnableDxvk}, "
-            + $"DxvkHud={DxvkHud}, TransferGameData={TransferGameData}.");
+            + $"DxvkHud={DxvkHud}, TransferGameData={TransferGameData}, "
+            + $"BridgeAddonDebug={BridgeAddonDebug}, "
+            + $"LogonHost={logonHost}, "
+            + $"VpnMode={vpnConfiguration.Mode}.");
         if (launcherLanguageChanged)
         {
             await LoadNewsAsync();
         }
+    }
+
+    private bool TryBuildVpnConfiguration(
+        out LauncherVpnConfiguration vpnConfiguration,
+        out string error)
+    {
+        vpnConfiguration = new LauncherVpnConfiguration
+        {
+            Mode = SelectedVpnMode.Code,
+            Socks5Host = VpnSocks5Host.Trim(),
+            Socks5Username = VpnSocks5Username.Trim(),
+            Socks5Password = VpnSocks5Password,
+            XrayLink = VpnXrayLink.Trim(),
+            XrayExecutablePath = VpnXrayExecutablePath.Trim()
+        };
+        error = string.Empty;
+
+        if (vpnConfiguration.Mode == LauncherVpnModes.Disabled)
+        {
+            vpnConfiguration.Socks5Port = 1080;
+            return true;
+        }
+
+        if (vpnConfiguration.Mode == LauncherVpnModes.Socks5)
+        {
+            if (string.IsNullOrWhiteSpace(vpnConfiguration.Socks5Host))
+            {
+                error = "Укажите SOCKS5 хост.";
+                return false;
+            }
+
+            if (!int.TryParse(
+                    VpnSocks5Port,
+                    NumberStyles.Integer,
+                    CultureInfo.InvariantCulture,
+                    out var port)
+                || port is < 1 or > 65535)
+            {
+                error = "Укажите корректный SOCKS5 порт.";
+                return false;
+            }
+
+            vpnConfiguration.Socks5Port = port;
+            return true;
+        }
+
+        if (vpnConfiguration.Mode == LauncherVpnModes.XrayLink)
+        {
+            vpnConfiguration.Socks5Port = 1080;
+            if (string.IsNullOrWhiteSpace(vpnConfiguration.XrayLink))
+            {
+                error = "Вставьте Xray-ссылку или полный JSON-конфиг.";
+                return false;
+            }
+
+            return true;
+        }
+
+        error = "Выбран неизвестный режим VPN.";
+        return false;
     }
 
     private void RefreshGraphicsApiOptions()
@@ -1368,6 +2433,11 @@ public sealed class MainWindowViewModel : ViewModelBase
         OnPropertyChanged(nameof(GraphicsApiOptions));
         OnPropertyChanged(nameof(SelectedGraphicsApi));
     }
+
+    private VpnModeOption ResolveVpnMode(string? code) =>
+        VpnModeOptions.FirstOrDefault(option =>
+            option.Code.Equals(code, StringComparison.Ordinal))
+        ?? VpnModeOptions[0];
 
     private static LanguageOption FindLanguage(
         IReadOnlyList<LanguageOption> languages,
@@ -1508,6 +2578,18 @@ public sealed class MainWindowViewModel : ViewModelBase
 
     private Task HandleUpdateWineAsync() =>
         RunOperationAsync(Text.UpdateWine, _launcherService.UpdateWineAsync);
+
+    private Task HandleUpdateXrayAsync() =>
+        RunOperationAsync(
+            "Xray",
+            async (progress, cancellationToken) =>
+            {
+                await _xrayInstallService.EnsureLatestAsync(progress, cancellationToken);
+                return new LauncherOperationResult(
+                    true,
+                    $"Xray {_xrayInstallService.GetInstalledVersion()} installed.",
+                    _clientState);
+            });
 
     private async Task CheckLauncherUpdateAtStartupAsync()
     {
@@ -1682,12 +2764,192 @@ public sealed class MainWindowViewModel : ViewModelBase
         ExitLauncher?.Invoke();
     }
 
-    private Task RepairClientAsync()
+    private async Task RepairClientAsync()
     {
-        _newsImageService.ClearDiskCache();
-        return RunOperationAsync(
+        if (_ownerWindow is null)
+        {
+            await RunRepairFilesAsync();
+            return;
+        }
+
+        var options = await ShowRepairOptionsDialogAsync(_ownerWindow);
+        if (options is null)
+        {
+            return;
+        }
+
+        if (options.ClearCache || options.ClearErrors || options.ClearLogs || options.ClearScreenshots)
+        {
+            var cleanupSummary = ClearSelectedGameFolders(options);
+            StatusText = "Cleanup completed";
+            StatusDetail = cleanupSummary;
+            ShowStatus = true;
+        }
+
+        if (options.CheckFiles)
+        {
+            _newsImageService.ClearDiskCache();
+            await RunRepairFilesAsync();
+        }
+
+        if (options.UpdateLauncher)
+        {
+            await ForceLauncherUpdateAsync();
+        }
+    }
+
+    private Task RunRepairFilesAsync() =>
+        RunOperationAsync(
             Text.Repair,
             _launcherService.UpdateClientAsync);
+
+    private static async Task<RepairOptions?> ShowRepairOptionsDialogAsync(Window owner)
+    {
+        var dialog = new Window
+        {
+            Title = "Repair",
+            Width = 460,
+            SizeToContent = SizeToContent.Height,
+            CanResize = false,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            Background = new SolidColorBrush(Color.Parse("#121722")),
+            ShowInTaskbar = false
+        };
+
+        var checkFiles = new CheckBox { Content = "Check and repair game files", IsChecked = true };
+        var clearCache = new CheckBox { Content = "Clear Cache" };
+        var clearErrors = new CheckBox { Content = "Clear Errors" };
+        var clearLogs = new CheckBox { Content = "Clear Logs" };
+        var clearScreenshots = new CheckBox { Content = "Clear Screenshots" };
+        var updateLauncher = new CheckBox { Content = "Update launcher" };
+
+        var cancelButton = new Button
+        {
+            Content = "Cancel",
+            MinWidth = 110
+        };
+        cancelButton.Click += (_, _) => dialog.Close(null);
+
+        var runButton = new Button
+        {
+            Content = "Run",
+            MinWidth = 110,
+            Classes = { "settingsSave" }
+        };
+        runButton.Click += (_, _) => dialog.Close(new RepairOptions(
+            checkFiles.IsChecked == true,
+            clearCache.IsChecked == true,
+            clearErrors.IsChecked == true,
+            clearLogs.IsChecked == true,
+            clearScreenshots.IsChecked == true,
+            updateLauncher.IsChecked == true));
+
+        dialog.Content = new Border
+        {
+            Margin = new Thickness(24),
+            Padding = new Thickness(24),
+            Background = new SolidColorBrush(Color.Parse("#E1141924")),
+            BorderBrush = new SolidColorBrush(Color.Parse("#2CFFFFFF")),
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(8),
+            Child = new StackPanel
+            {
+                Spacing = 16,
+                Children =
+                {
+                    new TextBlock
+                    {
+                        Text = "Repair actions",
+                        Classes = { "settingsTitle" }
+                    },
+                    new TextBlock
+                    {
+                        Text = "Select what the launcher should do now.",
+                        Classes = { "muted" },
+                        TextWrapping = TextWrapping.Wrap
+                    },
+                    new StackPanel
+                    {
+                        Spacing = 8,
+                        Children =
+                        {
+                            checkFiles,
+                            clearCache,
+                            clearErrors,
+                            clearLogs,
+                            clearScreenshots,
+                            updateLauncher
+                        }
+                    },
+                    new StackPanel
+                    {
+                        Orientation = Orientation.Horizontal,
+                        Spacing = 10,
+                        HorizontalAlignment = HorizontalAlignment.Right,
+                        Children = { cancelButton, runButton }
+                    }
+                }
+            }
+        };
+
+        return await dialog.ShowDialog<RepairOptions?>(owner);
+    }
+
+    private string ClearSelectedGameFolders(RepairOptions options)
+    {
+        var targets = new List<string>();
+        if (options.ClearCache)
+        {
+            targets.Add("Cache");
+        }
+        if (options.ClearErrors)
+        {
+            targets.Add("Errors");
+        }
+        if (options.ClearLogs)
+        {
+            targets.Add("Logs");
+        }
+        if (options.ClearScreenshots)
+        {
+            targets.Add("Screenshots");
+        }
+
+        var gameRoot = Path.GetFullPath(_runtimeOptions.GameDirectory);
+        var deletedFiles = 0;
+        var deletedDirectories = 0;
+        foreach (var target in targets)
+        {
+            var targetPath = Path.GetFullPath(Path.Combine(gameRoot, target));
+            if (!IsPathInsideDirectory(targetPath, gameRoot) || !Directory.Exists(targetPath))
+            {
+                continue;
+            }
+
+            deletedFiles += Directory.EnumerateFiles(targetPath, "*", SearchOption.AllDirectories).Count();
+            deletedDirectories += Directory.EnumerateDirectories(targetPath, "*", SearchOption.AllDirectories).Count() + 1;
+            Directory.Delete(targetPath, recursive: true);
+        }
+
+        return $"Deleted {deletedFiles} files, {deletedDirectories} folders";
+    }
+
+    private static bool IsPathInsideDirectory(string path, string directory)
+    {
+        var normalizedPath = Path.TrimEndingDirectorySeparator(Path.GetFullPath(path)) + Path.DirectorySeparatorChar;
+        var normalizedDirectory = Path.TrimEndingDirectorySeparator(Path.GetFullPath(directory)) + Path.DirectorySeparatorChar;
+        return normalizedPath.StartsWith(normalizedDirectory, StringComparison.OrdinalIgnoreCase);
+    }
+
+    private async Task LaunchWithBitnessAsync(bool use64BitClient)
+    {
+        if (Use64BitClient != use64BitClient)
+        {
+            Use64BitClient = use64BitClient;
+            await SaveSettingsAsync();
+        }
+
+        await HandlePrimaryActionAsync();
     }
 
     private void Open(Uri uri)
@@ -1854,12 +3116,20 @@ public sealed class MainWindowViewModel : ViewModelBase
         StatusDetail = Text.PleaseWait;
         ResetProgressIndicators();
         ClearErrorReport();
+        var progressVersion = Interlocked.Increment(ref _operationProgressVersion);
 
         using var diagnosticsSession = OperationDiagnosticsSession.Begin(operationName);
         try
         {
-            var progress = new Progress<LauncherProgress>(value => ApplyLauncherProgress(value));
+            var progress = new Progress<LauncherProgress>(value =>
+            {
+                if (progressVersion == Volatile.Read(ref _operationProgressVersion))
+                {
+                    ApplyLauncherProgress(value);
+                }
+            });
             var result = await operation(progress, cancellationToken);
+            CompleteOperationProgress(progressVersion);
             if (!result.IsSuccess)
             {
                 LauncherLog.Warning(
@@ -1868,6 +3138,7 @@ public sealed class MainWindowViewModel : ViewModelBase
             }
 
             ApplyClientState(result.ClientState);
+            ApplyClientOperationResult(result);
             if (cancellationToken.IsCancellationRequested)
             {
                 ResetProgressIndicators();
@@ -1897,6 +3168,7 @@ public sealed class MainWindowViewModel : ViewModelBase
         }
         catch (Exception exception)
         {
+            CompleteOperationProgress(progressVersion);
             LauncherLog.Error("UI", $"Operation '{operationName}' failed.", exception);
             ResetProgressIndicators();
             if (exception is OperationCanceledException)
@@ -1915,10 +3187,19 @@ public sealed class MainWindowViewModel : ViewModelBase
         }
         finally
         {
+            CompleteOperationProgress(progressVersion);
             IsBusy = false;
             _operationCancellation?.Dispose();
             _operationCancellation = null;
             _ = RefreshWineUpdateStatusAsync();
+        }
+    }
+
+    private void CompleteOperationProgress(int progressVersion)
+    {
+        if (progressVersion == Volatile.Read(ref _operationProgressVersion))
+        {
+            _ = Interlocked.Increment(ref _operationProgressVersion);
         }
     }
 
@@ -1973,6 +3254,44 @@ public sealed class MainWindowViewModel : ViewModelBase
         });
     }
 
+    private void UpdateGameSessionTracking(bool isRunning)
+    {
+        if (!isRunning)
+        {
+            _gameSessionTimer?.Stop();
+            _gameSessionTimer = null;
+            _gameSessionStartedAt = null;
+            GameSessionText = string.Empty;
+            return;
+        }
+
+        _gameSessionStartedAt ??= DateTimeOffset.Now;
+        _gameSessionTimer ??= new DispatcherTimer
+        {
+            Interval = TimeSpan.FromSeconds(1)
+        };
+        _gameSessionTimer.Tick -= OnGameSessionTimerTick;
+        _gameSessionTimer.Tick += OnGameSessionTimerTick;
+        _gameSessionTimer.Start();
+        RefreshGameSessionText();
+    }
+
+    private void OnGameSessionTimerTick(object? sender, EventArgs eventArgs)
+    {
+        RefreshGameSessionText();
+    }
+
+    private void RefreshGameSessionText()
+    {
+        if (_gameSessionStartedAt is not { } startedAt)
+        {
+            GameSessionText = string.Empty;
+            return;
+        }
+
+        GameSessionText = $"Game running / {FormatDuration(DateTimeOffset.Now - startedAt)}";
+    }
+
     private void ApplyClientState(ClientState state)
     {
         if (state == ClientState.Unknown || _clientState == state)
@@ -1986,12 +3305,68 @@ public sealed class MainWindowViewModel : ViewModelBase
         CanToggleAddons = IsClientReady && HasAddonsCatalog;
     }
 
+    private void ApplyClientOperationResult(LauncherOperationResult result)
+    {
+        if (result.ClientState != ClientState.Unknown)
+        {
+            ClientHealthStatus = FormatClientHealthStatus(result.ClientState);
+        }
+
+        if (result.Summary is not { } summary)
+        {
+            return;
+        }
+
+        ClientHealthDetail =
+            $"manifest {summary.ManifestVersion} / {summary.CompletedAt:dd.MM HH:mm} / {summary.ManifestSource}";
+        LastClientOperationSummary =
+            $"Checked {summary.CheckedFiles}, downloaded {summary.DownloadedFiles}, deleted {summary.DeletedFiles}";
+        _lastClientManifestReport = BuildClientManifestReport(result, summary);
+    }
+
+    private string BuildClientManifestReport(
+        LauncherOperationResult result,
+        ClientOperationSummary summary)
+    {
+        var builder = new StringBuilder()
+            .AppendLine("Client health")
+            .AppendLine($"Status: {FormatClientHealthStatus(result.ClientState)}")
+            .AppendLine($"Message: {result.Message}")
+            .AppendLine($"Completed: {summary.CompletedAt:yyyy-MM-dd HH:mm:ss zzz}")
+            .AppendLine($"Game directory: {_runtimeOptions.GameDirectory}")
+            .AppendLine($"Realm: {SelectedRealm}")
+            .AppendLine($"Logon: {LogonHostText}")
+            .AppendLine()
+            .AppendLine("Operation summary")
+            .AppendLine($"Checked files: {summary.CheckedFiles}")
+            .AppendLine($"Downloaded files: {summary.DownloadedFiles}")
+            .AppendLine($"Deleted files: {summary.DeletedFiles}")
+            .AppendLine($"Download bytes: {summary.DownloadBytes}")
+            .AppendLine()
+            .AppendLine("Manifest")
+            .AppendLine($"Version: {summary.ManifestVersion}")
+            .AppendLine($"Source: {summary.ManifestSource}")
+            .AppendLine()
+            .Append(summary.ManifestPreview);
+
+        return builder.ToString();
+    }
+
+    private static string FormatClientHealthStatus(ClientState state) => state switch
+    {
+        ClientState.Ready => "Ready",
+        ClientState.Incomplete => "Needs repair",
+        ClientState.Missing => "Not found",
+        _ => "Unknown"
+    };
+
     private void ResetProgressIndicators()
     {
         Progress = 0;
         ProgressSummary = string.Empty;
         FileProgress = 0;
         FileProgressSummary = string.Empty;
+        _smoothedBytesPerSecond = null;
         if (_hasFileProgress)
         {
             _hasFileProgress = false;
@@ -2059,6 +3434,21 @@ public sealed class MainWindowViewModel : ViewModelBase
             Text.CloseErrorLog);
     }
 
+    private async Task ShowClientDetailsAsync()
+    {
+        if (_ownerWindow is null)
+        {
+            return;
+        }
+
+        await _operationLogDialogService.ShowAsync(
+            _ownerWindow,
+            "Client details",
+            _lastClientManifestReport,
+            Text.CopyErrorLog,
+            Text.CloseErrorLog);
+    }
+
     private void ApplyLauncherProgress(LauncherProgress progress, string? statusTextOverride = null)
     {
         Progress = Math.Clamp(progress.Percentage, 0, 100);
@@ -2115,15 +3505,50 @@ public sealed class MainWindowViewModel : ViewModelBase
         {
             parts.Add($"{index}/{total}");
         }
-        if (progress.BytesPerSecond is > 0)
+        var speed = UpdateSmoothedSpeed(progress);
+        if (speed is > 0)
         {
-            parts.Add($"{FormatBytes(progress.BytesPerSecond.Value)}/s");
+            parts.Add($"{FormatBytes(speed.Value)}/s");
         }
-        if (progress.RemainingTime is { } remaining && remaining > TimeSpan.Zero)
+        var remaining = EstimateRemainingTime(progress, speed);
+        if (remaining is { TotalSeconds: >= 1.5 })
         {
-            parts.Add(string.Format(Text.RemainingTime, FormatDuration(remaining)));
+            parts.Add(string.Format(Text.RemainingTime, FormatDuration(remaining.Value)));
         }
         return string.Join(" · ", parts.Distinct());
+    }
+
+    private double? UpdateSmoothedSpeed(LauncherProgress progress)
+    {
+        if (progress.BytesPerSecond is not > 0)
+        {
+            return _smoothedBytesPerSecond;
+        }
+
+        _smoothedBytesPerSecond = _smoothedBytesPerSecond is > 0
+            ? (_smoothedBytesPerSecond.Value * 0.75d) + (progress.BytesPerSecond.Value * 0.25d)
+            : progress.BytesPerSecond.Value;
+        return _smoothedBytesPerSecond;
+    }
+
+    private static TimeSpan? EstimateRemainingTime(
+        LauncherProgress progress,
+        double? bytesPerSecond)
+    {
+        if (progress.TotalBytes is > 0
+            && progress.ProcessedBytes is { } processedBytes
+            && bytesPerSecond is > 0)
+        {
+            var remainingBytes = Math.Max(0, progress.TotalBytes.Value - processedBytes);
+            if (remainingBytes > 0)
+            {
+                return TimeSpan.FromSeconds(remainingBytes / bytesPerSecond.Value);
+            }
+        }
+
+        return progress.RemainingTime is { TotalSeconds: >= 1.5 } remaining
+            ? remaining
+            : null;
     }
 
     private static string FormatProgressSummary(LauncherProgress progress)
@@ -2201,6 +3626,30 @@ public sealed class MainWindowViewModel : ViewModelBase
     }
 }
 
+public sealed record RepairOptions(
+    bool CheckFiles,
+    bool ClearCache,
+    bool ClearErrors,
+    bool ClearLogs,
+    bool ClearScreenshots,
+    bool UpdateLauncher);
+
+public sealed record NetworkProbeResult(
+    string Kind,
+    string Name,
+    string Host,
+    int Port,
+    IReadOnlyList<string> Addresses,
+    string? DnsError,
+    int DnsLatencyMs,
+    int? TcpLatencyMs,
+    string? TcpError)
+{
+    public string Endpoint => $"{Host}:{Port}";
+    public bool IsDnsResolved => Addresses.Count > 0;
+    public bool IsTcpOnline => TcpLatencyMs is not null;
+}
+
 public sealed class LauncherAccountOption
 {
     public LauncherAccountOption(
@@ -2219,3 +3668,96 @@ public sealed class LauncherAccountOption
 
     public override string ToString() => Login;
 }
+
+public sealed record VpnModeOption(string Code, string Title)
+{
+    public override string ToString() => Title;
+}
+
+public sealed class WorldServerPingViewModel(
+    string name,
+    string host,
+    int port) : ViewModelBase
+{
+    private const int SampleLimit = 18;
+    private static readonly IBrush GreenBrush = new SolidColorBrush(Color.Parse("#3ECC6E"));
+    private static readonly IBrush OrangeBrush = new SolidColorBrush(Color.Parse("#F2A93B"));
+    private static readonly IBrush RedBrush = new SolidColorBrush(Color.Parse("#E05555"));
+    private static readonly IBrush MutedBrush = new SolidColorBrush(Color.Parse("#5E6A7A"));
+
+    private string _latencyText = "…";
+    private bool _isSelected;
+
+    public string Name { get; } = name;
+    public string Host { get; } = host;
+    public int Port { get; } = port;
+    public string Endpoint => $"{Host}:{Port}";
+    public ObservableCollection<WorldPingSampleViewModel> Samples { get; } =
+        CreateInitialSamples();
+
+    public string LatencyText
+    {
+        get => _latencyText;
+        private set => SetProperty(ref _latencyText, value);
+    }
+
+    public bool IsSelected
+    {
+        get => _isSelected;
+        set => SetProperty(ref _isSelected, value);
+    }
+
+    public void UpdateLatency(int? latencyMs)
+    {
+        if (latencyMs is null)
+        {
+            LatencyText = "offline";
+            AddSample(null);
+            return;
+        }
+
+        LatencyText = $"{latencyMs.Value} ms";
+        AddSample(latencyMs.Value);
+    }
+
+    private void AddSample(int? latencyMs)
+    {
+        Samples.Add(CreateSample(latencyMs));
+        while (Samples.Count > SampleLimit)
+        {
+            Samples.RemoveAt(0);
+        }
+    }
+
+    private static ObservableCollection<WorldPingSampleViewModel> CreateInitialSamples()
+    {
+        var samples = new ObservableCollection<WorldPingSampleViewModel>();
+        for (var i = 0; i < SampleLimit; i++)
+        {
+            samples.Add(new WorldPingSampleViewModel(4, MutedBrush));
+        }
+
+        return samples;
+    }
+
+    private static WorldPingSampleViewModel CreateSample(int? latencyMs)
+    {
+        if (latencyMs is null)
+        {
+            return new WorldPingSampleViewModel(28, RedBrush);
+        }
+
+        var height = Math.Clamp(6 + (latencyMs.Value * 0.22), 6, 28);
+        var brush = latencyMs.Value switch
+        {
+            < 50 => GreenBrush,
+            <= 100 => OrangeBrush,
+            _ => RedBrush
+        };
+        return new WorldPingSampleViewModel(height, brush);
+    }
+}
+
+public sealed record WorldPingSampleViewModel(
+    double Height,
+    IBrush Brush);

@@ -15,6 +15,8 @@ public sealed partial class MainWindow : Window
 
     private CancellationTokenSource? _launcherUpdateHoldCancellation;
     private bool _launcherUpdateLongPressTriggered;
+    private CancellationTokenSource? _logonRefreshHoldCancellation;
+    private bool _logonRefreshLongPressTriggered;
 
     public MainWindow()
     {
@@ -34,7 +36,62 @@ public sealed partial class MainWindow : Window
             OnUpdateLauncherPointerCaptureLost,
             RoutingStrategies.Tunnel,
             handledEventsToo: true);
+        LogonRefreshButton.AddHandler(
+            PointerPressedEvent,
+            OnLogonRefreshPointerPressed,
+            RoutingStrategies.Tunnel,
+            handledEventsToo: true);
+        LogonRefreshButton.AddHandler(
+            PointerReleasedEvent,
+            OnLogonRefreshPointerReleased,
+            RoutingStrategies.Tunnel,
+            handledEventsToo: true);
+        LogonRefreshButton.AddHandler(
+            PointerCaptureLostEvent,
+            OnLogonRefreshPointerCaptureLost,
+            RoutingStrategies.Tunnel,
+            handledEventsToo: true);
         Opened += OnOpened;
+        Closed += OnClosed;
+        Deactivated += OnDeactivated;
+        PropertyChanged += OnWindowPropertyChanged;
+    }
+
+    private void OnClosed(object? sender, EventArgs eventArgs)
+    {
+        CancelLauncherUpdateHold();
+        CancelLogonRefreshHold();
+        if (DataContext is MainWindowViewModel viewModel)
+        {
+            viewModel.StopLogonHealthMonitor();
+        }
+    }
+
+    private void OnDeactivated(object? sender, EventArgs eventArgs)
+    {
+        CloseTransientPopups();
+    }
+
+    private void OnWindowPropertyChanged(
+        object? sender,
+        AvaloniaPropertyChangedEventArgs eventArgs)
+    {
+        if (eventArgs.Property == WindowStateProperty
+            && WindowState == WindowState.Minimized)
+        {
+            CloseTransientPopups();
+        }
+    }
+
+    private void CloseTransientPopups()
+    {
+        if (DataContext is not MainWindowViewModel viewModel)
+        {
+            return;
+        }
+
+        viewModel.IsWorldPingOpen = false;
+        viewModel.IsAccountMenuOpen = false;
     }
 
     private void OnUpdateLauncherPointerPressed(
@@ -129,6 +186,100 @@ public sealed partial class MainWindow : Window
         await Task.Delay(TimeSpan.FromSeconds(2));
         await Dispatcher.UIThread.InvokeAsync(() =>
             _launcherUpdateLongPressTriggered = false);
+    }
+
+    private void OnLogonRefreshPointerPressed(
+        object? sender,
+        PointerPressedEventArgs eventArgs)
+    {
+        if (sender is not Button button
+            || !button.IsEnabled
+            || !eventArgs.GetCurrentPoint(button).Properties.IsLeftButtonPressed)
+        {
+            return;
+        }
+
+        CancelLogonRefreshHold();
+        _logonRefreshLongPressTriggered = false;
+        _logonRefreshHoldCancellation = new CancellationTokenSource();
+        var cancellationToken = _logonRefreshHoldCancellation.Token;
+        _ = DetectLogonRefreshLongPressAsync(button, cancellationToken);
+    }
+
+    private void OnLogonRefreshPointerReleased(
+        object? sender,
+        PointerReleasedEventArgs eventArgs)
+    {
+        CancelLogonRefreshHold();
+    }
+
+    private void OnLogonRefreshPointerCaptureLost(
+        object? sender,
+        PointerCaptureLostEventArgs eventArgs)
+    {
+        CancelLogonRefreshHold();
+    }
+
+    private void OnLogonRefreshClick(object? sender, RoutedEventArgs eventArgs)
+    {
+        if (DataContext is not MainWindowViewModel viewModel)
+        {
+            return;
+        }
+
+        if (_logonRefreshLongPressTriggered)
+        {
+            _logonRefreshLongPressTriggered = false;
+            eventArgs.Handled = true;
+            return;
+        }
+
+        if (viewModel.RefreshLogonHealthCommand.CanExecute(null))
+        {
+            viewModel.RefreshLogonHealthCommand.Execute(null);
+        }
+    }
+
+    private async Task DetectLogonRefreshLongPressAsync(
+        Button button,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            await Task.Delay(LauncherUpdateHoldDuration, cancellationToken);
+            await Dispatcher.UIThread.InvokeAsync(() =>
+            {
+                if (cancellationToken.IsCancellationRequested
+                    || !button.IsEnabled
+                    || DataContext is not MainWindowViewModel viewModel
+                    || !viewModel.FullLogonHealthCommand.CanExecute(null))
+                {
+                    return;
+                }
+
+                _logonRefreshLongPressTriggered = true;
+                _ = ResetLogonRefreshLongPressFlagAsync();
+                viewModel.FullLogonHealthCommand.Execute(null);
+            });
+        }
+        catch (OperationCanceledException)
+        {
+            // The pointer was released before the hold threshold.
+        }
+    }
+
+    private void CancelLogonRefreshHold()
+    {
+        _logonRefreshHoldCancellation?.Cancel();
+        _logonRefreshHoldCancellation?.Dispose();
+        _logonRefreshHoldCancellation = null;
+    }
+
+    private async Task ResetLogonRefreshLongPressFlagAsync()
+    {
+        await Task.Delay(TimeSpan.FromSeconds(2));
+        await Dispatcher.UIThread.InvokeAsync(() =>
+            _logonRefreshLongPressTriggered = false);
     }
 
     private void OnOpened(object? sender, EventArgs eventArgs)

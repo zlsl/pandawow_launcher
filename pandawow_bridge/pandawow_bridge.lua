@@ -30,6 +30,13 @@ local lastReputations = nil
 local lastCalendarEvents = nil
 local lastCalendarCapturedAt = nil
 local calendarRescanDelay = nil
+local chatEvents = {}
+local chatEventSequence = 0
+local chatSessionSequence = 0
+local chatGroupSession = nil
+local chatRaidSession = nil
+local chatInstanceSession = nil
+local encounteredCharacters = {}
 local pvpEvents = {}
 local pvpFirstAttacks = {}
 local pvpLastAttacker = nil
@@ -38,6 +45,7 @@ local pvpEventSequence = 0
 local pvpSessionId = tostring(time()) .. "-" .. tostring(math.floor((GetTime() or 0) * 1000))
 local sessionInitialized = false
 local suppressQuestEventsUntil = 0
+local snapshotSaveDelay = nil
 local itemTooltip = CreateFrame("GameTooltip", "PandaWOWBridgeItemTooltip", UIParent, "GameTooltipTemplate")
 itemTooltip:SetOwner(UIParent, "ANCHOR_NONE")
 
@@ -48,6 +56,9 @@ local function BridgeTimestamp()
 end
 
 local function BridgeDebug(block, message)
+    if PandaWOWBridgeDebug ~= true then
+        return
+    end
     local line = "|cff66ccff[PandaWOW Bridge debug]|r "
         .. BridgeTimestamp() .. " |cffffff00" .. tostring(block) .. "|r"
     if message and message ~= "" then
@@ -62,12 +73,267 @@ end
 
 local function MarkDirty(block, message)
     dirty = true
-    BridgeDebug(block or "dirty", message or "snapshot queued for logout")
+    if not snapshotSaveDelay then
+        snapshotSaveDelay = 1.0
+    end
+    BridgeDebug(block or "dirty", message or "snapshot queued")
 end
 
 local function ProfileMilliseconds()
     if debugprofilestop then return debugprofilestop() end
     return (GetTime and GetTime() or 0) * 1000
+end
+
+local function PlayerRealmName()
+    return GetRealmName and GetRealmName() or ""
+end
+
+local function PlayerGuid()
+    return UnitGUID and UnitGUID("player") or nil
+end
+
+local function NormalizeChatPlayerName(name)
+    if type(name) ~= "string" or name == "" then return nil end
+    return name:gsub("|Hplayer:([^|]+)|h%[[^%]]+%]|h", "%1")
+end
+
+local function SplitPlayerRealm(name, fallbackRealm)
+    name = NormalizeChatPlayerName(name)
+    if type(name) ~= "string" or name == "" then return nil, fallbackRealm end
+    local playerName, realm = name:match("^([^-]+)%-(.+)$")
+    return playerName or name, realm or fallbackRealm
+end
+
+local function EncounterKey(realm, name)
+    if type(name) ~= "string" or name == "" then return nil end
+    return string.lower(tostring(realm or "")) .. "|" .. string.lower(name)
+end
+
+local function UpsertEncounteredCharacter(source, name, realm, data)
+    local shortName, resolvedRealm = SplitPlayerRealm(name, realm or PlayerRealmName())
+    if not shortName or shortName == "" then return end
+    local key = EncounterKey(resolvedRealm, shortName)
+    if not key then return end
+
+    local now = time()
+    local entry = encounteredCharacters[key] or {
+        name = shortName,
+        realm = resolvedRealm,
+        firstSeenAt = now,
+        sources = {}
+    }
+    entry.name = shortName
+    entry.realm = resolvedRealm
+    entry.lastSeenAt = now
+    entry.sources[source or "unknown"] = now
+
+    data = type(data) == "table" and data or {}
+    for field, value in pairs(data) do
+        if value ~= nil and value ~= "" then
+            entry[field] = value
+        end
+    end
+
+    encounteredCharacters[key] = entry
+end
+
+local function UpsertUnitEncounter(source, unit)
+    if not UnitExists or not UnitExists(unit) then return end
+    local name, realm = UnitName(unit)
+    if not name then return end
+    local className, classToken = UnitClass(unit)
+    local raceName, raceToken = UnitRace(unit)
+    UpsertEncounteredCharacter(source, name, realm or PlayerRealmName(), {
+        guid = UnitGUID and UnitGUID(unit) or nil,
+        className = className,
+        classToken = classToken,
+        raceName = raceName,
+        raceToken = raceToken,
+        sex = UnitSex and UnitSex(unit) or nil,
+        level = UnitLevel and UnitLevel(unit) or nil,
+        online = true
+    })
+end
+
+local function ScanGroupEncounters()
+    UpsertUnitEncounter("group", "player")
+    if GetNumRaidMembers and (GetNumRaidMembers() or 0) > 0 then
+        for index = 1, GetNumRaidMembers() do
+            UpsertUnitEncounter("raid", "raid" .. tostring(index))
+        end
+        return
+    end
+    if GetNumPartyMembers then
+        for index = 1, GetNumPartyMembers() do
+            UpsertUnitEncounter("party", "party" .. tostring(index))
+        end
+    end
+end
+
+local function GetGroupSize()
+    if GetNumGroupMembers then return GetNumGroupMembers() or 0 end
+    if GetNumRaidMembers then
+        local raid = GetNumRaidMembers() or 0
+        if raid > 0 then return raid end
+    end
+    if GetNumPartyMembers then return (GetNumPartyMembers() or 0) + 1 end
+    return 0
+end
+
+local function GetChatInstanceInfo()
+    local name, instanceType, difficultyIndex, difficultyName, maxPlayers
+    if GetInstanceInfo then
+        name, instanceType, difficultyIndex, difficultyName, maxPlayers = GetInstanceInfo()
+    end
+    return {
+        name = name,
+        instanceType = instanceType,
+        difficultyIndex = difficultyIndex,
+        difficultyName = difficultyName,
+        maxPlayers = maxPlayers
+    }
+end
+
+local function CreateChatSession(kind, fallbackName)
+    chatSessionSequence = chatSessionSequence + 1
+    local instance = GetChatInstanceInfo()
+    local now = time()
+    return {
+        sessionId = "chat-" .. tostring(kind) .. "-" .. tostring(now)
+            .. "-" .. tostring(chatSessionSequence),
+        kind = kind,
+        startedAt = now,
+        ownerGuid = PlayerGuid(),
+        ownerName = UnitName and UnitName("player") or nil,
+        ownerRealm = PlayerRealmName(),
+        name = instance.name or fallbackName or kind,
+        instanceName = instance.name,
+        instanceType = instance.instanceType,
+        difficultyName = instance.difficultyName,
+        groupSize = GetGroupSize()
+    }
+end
+
+local function EnsureChatSession(kind)
+    if kind == "raid" then
+        if not chatRaidSession then chatRaidSession = CreateChatSession("raid", "Raid") end
+        return chatRaidSession
+    elseif kind == "instance" then
+        if not chatInstanceSession then chatInstanceSession = CreateChatSession("instance", "Instance") end
+        return chatInstanceSession
+    elseif kind == "party" then
+        if not chatGroupSession then chatGroupSession = CreateChatSession("party", "Party") end
+        return chatGroupSession
+    end
+    return nil
+end
+
+local function ResetChatSessions()
+    chatGroupSession = nil
+    chatRaidSession = nil
+    chatInstanceSession = nil
+end
+
+local function LoadChatQueue()
+    chatEvents = {}
+    if type(PandaWOWBridgePayload) ~= "table" then return end
+    if type(PandaWOWBridgePayload.chatEvents) == "table" then
+        chatEvents = PandaWOWBridgePayload.chatEvents
+    end
+end
+
+local function LoadEncounteredCharacters()
+    encounteredCharacters = {}
+    if type(PandaWOWBridgePayload) ~= "table"
+        or type(PandaWOWBridgePayload.encounteredCharacters) ~= "table" then
+        return
+    end
+    for _, entry in ipairs(PandaWOWBridgePayload.encounteredCharacters) do
+        if type(entry) == "table" then
+            local key = EncounterKey(entry.realm, entry.name)
+            if key then encounteredCharacters[key] = entry end
+        end
+    end
+end
+
+local function EncounteredCharactersList()
+    local result = {}
+    for _, entry in pairs(encounteredCharacters) do
+        result[#result + 1] = entry
+    end
+    return result
+end
+
+local function RecordChatMessage(kind, message, sender, channelName, senderGuid)
+    if type(message) ~= "string" or message == "" then return end
+    chatEventSequence = chatEventSequence + 1
+    local now = time()
+    local session = EnsureChatSession(kind)
+    local senderName = NormalizeChatPlayerName(sender)
+    local _, senderClassToken, _, _, _, senderNameFromGuid, senderRealmFromGuid
+    if senderGuid and GetPlayerInfoByGUID then
+        _, senderClassToken, _, _, _, senderNameFromGuid, senderRealmFromGuid =
+            GetPlayerInfoByGUID(senderGuid)
+    end
+    if senderName then
+        UpsertEncounteredCharacter("chat", senderName, senderRealmFromGuid or PlayerRealmName(), {
+            guid = senderGuid,
+            classToken = senderClassToken
+        })
+    end
+    chatEvents[#chatEvents + 1] = {
+        eventId = "chat-" .. tostring(now) .. "-" .. tostring(chatEventSequence),
+        kind = kind,
+        occurredAt = now,
+        ownerGuid = PlayerGuid(),
+        ownerName = UnitName and UnitName("player") or nil,
+        ownerRealm = PlayerRealmName(),
+        sender = senderName,
+        senderGuid = senderGuid,
+        senderClassToken = senderClassToken,
+        message = message,
+        channelName = channelName,
+        sessionId = session and session.sessionId or nil,
+        sessionKind = session and session.kind or nil,
+        sessionName = session and session.name or nil,
+        sessionStartedAt = session and session.startedAt or nil,
+        instanceName = session and session.instanceName or nil,
+        instanceType = session and session.instanceType or nil,
+        difficultyName = session and session.difficultyName or nil,
+        groupSize = session and session.groupSize or nil
+    }
+    MarkDirty("chat", "message queued, kind=" .. tostring(kind))
+end
+
+local function HandleChatEvent(event, ...)
+    local message, sender, _, channelName = ...
+    local senderGuid = select(12, ...)
+    if event == "CHAT_MSG_CHANNEL" then
+        local lower = string.lower(tostring(channelName or ""))
+        if lower == "world" or lower == "world_ru" then
+            RecordChatMessage("world", message, sender, channelName, senderGuid)
+        end
+    elseif event == "CHAT_MSG_WHISPER" or event == "CHAT_MSG_WHISPER_INFORM" then
+        RecordChatMessage("whisper", message, sender, channelName, senderGuid)
+    elseif event == "CHAT_MSG_GUILD" then
+        local guildName = GetGuildInfo and GetGuildInfo("player") or nil
+        RecordChatMessage("guild", message, sender, guildName or "Guild", senderGuid)
+    elseif event == "CHAT_MSG_OFFICER" then
+        local guildName = GetGuildInfo and GetGuildInfo("player") or nil
+        RecordChatMessage("officer", message, sender, guildName or "Officer", senderGuid)
+    elseif event == "CHAT_MSG_SAY" then
+        RecordChatMessage("say", message, sender, "Say", senderGuid)
+    elseif event == "CHAT_MSG_YELL" then
+        RecordChatMessage("yell", message, sender, "Yell", senderGuid)
+    elseif event == "CHAT_MSG_PARTY" or event == "CHAT_MSG_PARTY_LEADER" then
+        RecordChatMessage("party", message, sender, channelName, senderGuid)
+    elseif event == "CHAT_MSG_RAID" or event == "CHAT_MSG_RAID_LEADER"
+        or event == "CHAT_MSG_RAID_WARNING" then
+        RecordChatMessage("raid", message, sender, channelName, senderGuid)
+    elseif event == "CHAT_MSG_INSTANCE_CHAT"
+        or event == "CHAT_MSG_INSTANCE_CHAT_LEADER" then
+        RecordChatMessage("instance", message, sender, channelName, senderGuid)
+    end
 end
 
 -- MoP item link upgrade ID -> current rank, maximum rank, ilvl increase.
@@ -607,6 +873,19 @@ local function ScanGuild()
                 daysOffline = daysOffline,
                 hoursOffline = hoursOffline
             }
+            UpsertEncounteredCharacter("guild", name, PlayerRealmName(), {
+                guid = guid,
+                guildName = guildName,
+                guildRankName = rank,
+                guildRankIndex = rankIndex,
+                level = level,
+                className = class,
+                classToken = classToken,
+                zone = zone,
+                note = note,
+                officerNote = officerNote,
+                online = online == true or online == 1
+            })
         end
     end
 
@@ -743,6 +1022,19 @@ local function ProcessGuildScan()
                 member.professions = task.currentProfessions
             end
             task.snapshot.members[#task.snapshot.members + 1] = member
+            UpsertEncounteredCharacter("guild", name, PlayerRealmName(), {
+                guid = guid,
+                guildName = task.snapshot.name,
+                guildRankName = rank,
+                guildRankIndex = rankIndex,
+                level = level,
+                className = class,
+                classToken = classToken,
+                zone = zone,
+                note = note,
+                officerNote = officerNote,
+                online = online == true or online == 1
+            })
         end
         task.index = index + 1
         processed = processed + 1
@@ -1315,11 +1607,27 @@ local function LoadPvpQueue()
     end
 end
 
+local function IsPlayerGuid(guid)
+    if type(guid) ~= "string" or guid == "" then
+        return false
+    end
+    if guid:find("^Player%-", 1, true) then
+        return true
+    end
+    -- Hex GUID: high type nibble 0 = Player; pets/creatures use other prefixes.
+    return guid:sub(1, 6) == "0x0000"
+end
+
 local function PvpPlayerInfo(guid, fallbackName)
     local className, classToken, raceName, raceToken, sex, name, realm
-    if guid and GetPlayerInfoByGUID then
-        className, classToken, raceName, raceToken, sex, name, realm =
-            GetPlayerInfoByGUID(guid)
+    if guid and IsPlayerGuid(guid) and GetPlayerInfoByGUID then
+        local ok
+        ok, className, classToken, raceName, raceToken, sex, name, realm =
+            pcall(GetPlayerInfoByGUID, guid)
+        if not ok then
+            className, classToken, raceName, raceToken, sex, name, realm =
+                nil, nil, nil, nil, nil, nil, nil
+        end
     end
     local displayName = fallbackName or name
     if displayName and realm and realm ~= "" and not displayName:find("-", 1, true) then
@@ -1406,7 +1714,8 @@ local function HandlePvpCombatLog(...)
     if pvpDamageEvents[subEvent]
         and destGuid == playerGuid
         and sourceGuid ~= playerGuid
-        and IsPlayerCombatObject(sourceFlags) then
+        and IsPlayerCombatObject(sourceFlags)
+        and IsPlayerGuid(sourceGuid) then
         local key = sourceGuid or sourceName
         local now = time()
         pvpLastAttacker = { guid = sourceGuid, name = sourceName, at = now }
@@ -1418,9 +1727,11 @@ local function HandlePvpCombatLog(...)
             AddPvpEvent("attacked", sourceGuid, sourceName)
         end
     elseif subEvent == "PARTY_KILL" then
-        if sourceGuid == playerGuid and IsPlayerCombatObject(select(10, ...)) then
+        if sourceGuid == playerGuid and IsPlayerCombatObject(select(10, ...))
+            and IsPlayerGuid(destGuid) then
             AddPvpEvent("kill", destGuid, destName)
-        elseif destGuid == playerGuid and IsPlayerCombatObject(sourceFlags) then
+        elseif destGuid == playerGuid and IsPlayerCombatObject(sourceFlags)
+            and IsPlayerGuid(sourceGuid) then
             RecordPvpDeath(sourceGuid, sourceName)
         end
     elseif subEvent == "UNIT_DIED" and destGuid == playerGuid then
@@ -1665,6 +1976,7 @@ end
 
 local function SaveSnapshot()
     if not sessionInitialized or not UnitExists("player") then
+        snapshotSaveDelay = 1.0
         BridgeDebug("save-snapshot", "skipped, session is not ready")
         return
     end
@@ -1678,6 +1990,8 @@ local function SaveSnapshot()
         generatedAt = time(),
         calendarCapturedAt = lastCalendarCapturedAt,
         calendarEvents = lastCalendarEvents or {},
+        chatEvents = chatEvents,
+        encounteredCharacters = EncounteredCharactersList(),
         pvpEvents = pvpEvents,
         characters = {}
     }
@@ -1697,10 +2011,12 @@ local function SaveSnapshot()
     root.characters[#root.characters + 1] = character
     PandaWOWBridgePayload = root
     dirty = false
+    snapshotSaveDelay = nil
     BridgeDebug(
         "save-snapshot",
         "finished, characters=" .. tostring(#root.characters)
             .. ", pvpEvents=" .. tostring(#pvpEvents)
+            .. ", chatEvents=" .. tostring(#chatEvents)
             .. ", calendarEvents=" .. tostring(#(lastCalendarEvents or {})))
 end
 
@@ -1718,6 +2034,12 @@ local events = {
     "BANKFRAME_OPENED", "BANKFRAME_CLOSED",
     "COMBAT_LOG_EVENT_UNFILTERED", "PLAYER_DEAD",
     "PLAYER_ALIVE", "PLAYER_UNGHOST",
+    "GROUP_ROSTER_UPDATE",
+    "CHAT_MSG_CHANNEL", "CHAT_MSG_WHISPER", "CHAT_MSG_WHISPER_INFORM",
+    "CHAT_MSG_GUILD", "CHAT_MSG_OFFICER", "CHAT_MSG_SAY", "CHAT_MSG_YELL",
+    "CHAT_MSG_PARTY", "CHAT_MSG_PARTY_LEADER",
+    "CHAT_MSG_RAID", "CHAT_MSG_RAID_LEADER", "CHAT_MSG_RAID_WARNING",
+    "CHAT_MSG_INSTANCE_CHAT", "CHAT_MSG_INSTANCE_CHAT_LEADER",
     "PLAYER_LOGOUT"
 }
 for _, event in ipairs(events) do
@@ -1773,6 +2095,10 @@ frame:SetScript("OnEvent", function(_, event, ...)
         if ShowFriends then pcall(ShowFriends) end
         if RequestTimePlayed then pcall(RequestTimePlayed) end
         LoadPvpQueue()
+        LoadChatQueue()
+        LoadEncounteredCharacters()
+        ResetChatSessions()
+        ScanGroupEncounters()
         RefreshSessionCache(true)
         lastCalendarEvents = ScanCalendarEvents()
         lastCalendarCapturedAt = time()
@@ -1812,6 +2138,12 @@ frame:SetScript("OnEvent", function(_, event, ...)
         MarkDirty("professions", "update event=" .. tostring(event))
     elseif event == "COMBAT_LOG_EVENT_UNFILTERED" then
         HandlePvpCombatLog(...)
+    elseif event == "GROUP_ROSTER_UPDATE" or event == "PLAYER_ENTERING_WORLD" then
+        ResetChatSessions()
+        ScanGroupEncounters()
+        MarkDirty("chat-session", "group or world context changed")
+    elseif event:match("^CHAT_MSG_") then
+        HandleChatEvent(event, ...)
     elseif event == "PLAYER_DEAD" then
         BridgeDebug("event:" .. event, "death handler triggered")
         RecordPvpDeath(nil, nil)
@@ -1895,5 +2227,11 @@ frame:SetScript("OnUpdate", function(_, delta)
     if guildBankScanTask
         and now >= (guildBankScanTask.nextAt or 0) then
         ProcessGuildBankScan()
+    end
+    if dirty and snapshotSaveDelay then
+        snapshotSaveDelay = snapshotSaveDelay - delta
+        if snapshotSaveDelay <= 0 then
+            SaveSnapshot()
+        end
     end
 end)

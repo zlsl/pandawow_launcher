@@ -13,6 +13,9 @@ local function NotesTimestamp()
 end
 
 local function NotesDebug(block, message)
+    if PandaWOWBridgeDebug ~= true then
+        return
+    end
     local line = "|cff66ccff[PandaWOW Bridge debug]|r "
         .. NotesTimestamp() .. " |cffffff00notes:" .. tostring(block) .. "|r"
     if message and message ~= "" then

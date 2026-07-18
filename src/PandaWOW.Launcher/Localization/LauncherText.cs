@@ -29,6 +29,7 @@ public sealed class LauncherText(IReadOnlyDictionary<string, string> values)
     public string EnableDxvk => Get(nameof(EnableDxvk));
     public string DxvkHud => Get(nameof(DxvkHud));
     public string TransferGameData => Get(nameof(TransferGameData));
+    public string BridgeAddonDebug => Get(nameof(BridgeAddonDebug));
     public string GraphicsApi => Get(nameof(GraphicsApi));
     public string GraphicsApiAuto => Get(nameof(GraphicsApiAuto));
     public string GraphicsApiD3d9 => Get(nameof(GraphicsApiD3d9));
@@ -48,6 +49,7 @@ public sealed class LauncherText(IReadOnlyDictionary<string, string> values)
     public string Ok => Get(nameof(Ok));
     public string Cancel => Get(nameof(Cancel));
     public string LoginValidationError => Get(nameof(LoginValidationError));
+    public string EmailValidationError => Get(nameof(EmailValidationError));
     public string UpdateAddonsCatalog => Get(nameof(UpdateAddonsCatalog));
     public string AddonsPackVersion => Get(nameof(AddonsPackVersion));
     public string AddonsCatalogUpToDate => Get(nameof(AddonsCatalogUpToDate));
@@ -110,4 +112,19 @@ public sealed class LauncherText(IReadOnlyDictionary<string, string> values)
     public string LauncherUpdateDescription => Get(nameof(LauncherUpdateDescription));
     public string LauncherUpdateNoDescription => Get(nameof(LauncherUpdateNoDescription));
     public string UpdateLauncherHoldHint => Get(nameof(UpdateLauncherHoldHint));
+    public string RefreshLogonStatus => Get(nameof(RefreshLogonStatus));
+    public string LogonStatusChecking => Get(nameof(LogonStatusChecking));
+    public string LogonStatusOnline => Get(nameof(LogonStatusOnline));
+    public string LogonStatusOffline => Get(nameof(LogonStatusOffline));
+    public string LogonStatusTimeout => Get(nameof(LogonStatusTimeout));
+    public string LogonAuthOk => Get(nameof(LogonAuthOk));
+    public string LogonAuthUnknownAccount => Get(nameof(LogonAuthUnknownAccount));
+    public string LogonAuthIncorrectPassword => Get(nameof(LogonAuthIncorrectPassword));
+    public string LogonAuthBanned => Get(nameof(LogonAuthBanned));
+    public string LogonAuthSuspended => Get(nameof(LogonAuthSuspended));
+    public string LogonAuthVersionInvalid => Get(nameof(LogonAuthVersionInvalid));
+    public string LogonAuthVersionUpdate => Get(nameof(LogonAuthVersionUpdate));
+    public string LogonAuthAlreadyOnline => Get(nameof(LogonAuthAlreadyOnline));
+    public string LogonAuthInvalidProtocol => Get(nameof(LogonAuthInvalidProtocol));
+    public string LogonAuthUnexpectedResponse => Get(nameof(LogonAuthUnexpectedResponse));
 }

@@ -143,6 +143,8 @@ public sealed class LauncherConfigurationStore : ILauncherConfigurationStore
                 LocalizationCatalog.ResolveGameLanguage();
         }
 
+        configuration.LogonHost = LauncherLogonHosts.Normalize(configuration.LogonHost);
+
         if (!string.IsNullOrWhiteSpace(configuration.PreferredDownloadMirror)
             && (!Uri.TryCreate(
                     configuration.PreferredDownloadMirror,
@@ -158,6 +160,7 @@ public sealed class LauncherConfigurationStore : ILauncherConfigurationStore
         }
 
         ValidateAccountCredentials(configuration, credentialProtector);
+        ValidateVpn(configuration);
     }
 
     private static void ApplyFirstRunDefaults(LauncherConfiguration configuration)
@@ -258,5 +261,27 @@ public sealed class LauncherConfigurationStore : ILauncherConfigurationStore
             "Stored account credentials are invalid and were cleared.");
         configuration.AccountLogin = null;
         configuration.AccountPassword = null;
+    }
+
+    private static void ValidateVpn(LauncherConfiguration configuration)
+    {
+        configuration.Vpn ??= new LauncherVpnConfiguration();
+        if (!LauncherVpnModes.IsKnown(configuration.Vpn.Mode))
+        {
+            LauncherLog.Warning(
+                "Configuration",
+                $"Unknown VPN mode ignored: {configuration.Vpn.Mode}");
+            configuration.Vpn.Mode = LauncherVpnModes.Disabled;
+        }
+
+        if (configuration.Vpn.Socks5Port is < 1 or > 65535)
+        {
+            configuration.Vpn.Socks5Port = 1080;
+        }
+
+        configuration.Vpn.Socks5Host = configuration.Vpn.Socks5Host.Trim();
+        configuration.Vpn.Socks5Username = configuration.Vpn.Socks5Username.Trim();
+        configuration.Vpn.XrayLink = configuration.Vpn.XrayLink.Trim();
+        configuration.Vpn.XrayExecutablePath = configuration.Vpn.XrayExecutablePath.Trim();
     }
 }

@@ -102,22 +102,28 @@ public sealed partial class App : Application
                 bridgeDatabasePath);
             var gameConfigurationService = new GameConfigurationService();
             var wineInstallService = new WineInstallService(apiOptions, configurationStore);
+            var xrayInstallService = new XrayInstallService(apiOptions, configurationStore);
             var dxvkInstallService = new DxvkInstallService(apiOptions, configurationStore);
             var addonsInstallService = new AddonsInstallService(apiOptions, configurationStore);
             var launcherUpdateService = new LauncherUpdateService();
             var launcherUpdateDialogService = new LauncherUpdateDialogService();
             var operationLogDialogService = new OperationLogDialogService();
+            var logonHealthService = new LogonHealthService();
             var gameProcessService = new GameProcessService();
+            var gameVpnService = new GameVpnService(xrayInstallService);
             var downloader = new GameFileDownloader(
                 apiOptions,
                 hashService,
                 configurationStore);
+            var legacyLauncherEnsureService = new LegacyLauncherEnsureService(downloader);
             var launcherService = new LauncherClientService(
                 apiClient,
                 new GameUpdatePlanner(hashService),
                 downloader,
+                legacyLauncherEnsureService,
                 gameConfigurationService,
                 gameProcessService,
+                gameVpnService,
                 wineInstallService,
                 dxvkInstallService,
                 runtimeOptions,
@@ -141,6 +147,7 @@ public sealed partial class App : Application
                     runtimeOptions,
                     gameConfigurationService,
                     dxvkInstallService,
+                    xrayInstallService,
                     addonsInstallService,
                     loginDialogService,
                     charactersWindowService,
@@ -154,7 +161,8 @@ public sealed partial class App : Application
                     webAccountRealmDialogService,
                     launcherUpdateService,
                     launcherUpdateDialogService,
-                    operationLogDialogService)
+                    operationLogDialogService,
+                    logonHealthService)
             };
             desktop.MainWindow = mainWindow;
             Program.AcknowledgeUpdatedStartup();

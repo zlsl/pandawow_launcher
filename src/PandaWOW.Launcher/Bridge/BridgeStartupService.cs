@@ -7,11 +7,16 @@ internal static class BridgeStartupService
     public static void Run(
         string gameDirectory,
         string configurationFilePath,
-        bool transferGameData)
+        bool transferGameData,
+        bool bridgeAddonDebug)
     {
         try
         {
             BridgeAddonInstaller.Synchronize(gameDirectory, transferGameData);
+            if (transferGameData)
+            {
+                BridgeDebugSettingsSynchronizer.Synchronize(gameDirectory, bridgeAddonDebug);
+            }
         }
         catch (Exception error)
         {

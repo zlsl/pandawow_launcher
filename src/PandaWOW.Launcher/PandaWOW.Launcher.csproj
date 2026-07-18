@@ -69,6 +69,14 @@
 
   <ItemGroup>
     <AvaloniaResource Include="Assets/**" />
+    <Content Include="../../dlls/**"
+             Link="dlls/%(RecursiveDir)%(Filename)%(Extension)"
+             CopyToOutputDirectory="PreserveNewest"
+             CopyToPublishDirectory="Never" />
+    <EmbeddedResource Include="../../dlls/amd64/wintun.dll"
+                      LogicalName="PandaWOW.Launcher.dlls.amd64.wintun.dll" />
+    <EmbeddedResource Include="../../dlls/x86/wintun.dll"
+                      LogicalName="PandaWOW.Launcher.dlls.x86.wintun.dll" />
     <EmbeddedResource Include="../../pandawow_bridge/pandawow_bridge.lua"
                       LogicalName="PandaWOW.Bridge.pandawow_bridge.lua" />
     <EmbeddedResource Include="../../pandawow_bridge/pandawow_bridge_notes.lua"

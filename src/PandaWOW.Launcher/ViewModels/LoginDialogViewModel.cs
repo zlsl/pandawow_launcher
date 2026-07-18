@@ -1,15 +1,21 @@
+using System.Text.RegularExpressions;
 using System.Windows.Input;
 using Avalonia.Controls;
 using PandaWOW.Launcher.Localization;
 
 namespace PandaWOW.Launcher.ViewModels;
 
-public sealed class LoginDialogViewModel : ViewModelBase
+public sealed partial class LoginDialogViewModel : ViewModelBase
 {
+    private static readonly Regex EmailFormat = CreateEmailFormatRegex();
+
     private readonly LauncherText _text;
     private string _login = string.Empty;
     private string _password = string.Empty;
     private string _errorMessage = string.Empty;
+
+    [GeneratedRegex(@"^\S+@\S+\.\S+$", RegexOptions.CultureInvariant)]
+    private static partial Regex CreateEmailFormatRegex();
 
     public LoginDialogViewModel(
         LauncherText text,
@@ -77,7 +83,14 @@ public sealed class LoginDialogViewModel : ViewModelBase
             return;
         }
 
-        Close(new LoginDialogResult(Login.Trim(), Password));
+        var email = Login.Trim();
+        if (!EmailFormat.IsMatch(email))
+        {
+            ErrorMessage = _text.EmailValidationError;
+            return;
+        }
+
+        Close(new LoginDialogResult(email, Password));
     }
 
     private void Close(LoginDialogResult? result) => Dialog?.Close(result);

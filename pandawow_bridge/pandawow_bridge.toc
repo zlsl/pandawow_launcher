@@ -2,8 +2,8 @@
 ## Title: PandaWoW Bridge
 ## Notes: Exports character data for PandaWOW Launcher
 ## Author: zlsl
-## Version: 2.5.1
-## SavedVariables: PandaWOWBridgePayload, PandaWOWBridgeNotes
+## Version: 2.5.3
+## SavedVariables: PandaWOWBridgePayload, PandaWOWBridgeNotes, PandaWOWBridgeDebug
 
 pandawow_bridge.lua
 pandawow_bridge_notes.lua

@@ -1,4 +1,5 @@
 using PandaWOW.Launcher.Networking;
+using PandaWOW.Launcher.Configuration;
 
 namespace PandaWOW.Launcher.Updates;
 
@@ -11,6 +12,7 @@ public sealed class GameConfigurationService
         string gameDirectory,
         string gameLanguage,
         LauncherInfoDto launcherInfo,
+        string logonHost,
         string? selectedRealm = null,
         CancellationToken cancellationToken = default)
     {
@@ -36,9 +38,7 @@ public sealed class GameConfigurationService
         ReplaceOrAddSetting(lines, "locale", gameLanguage);
         ReplaceOrAddSetting(lines, "installLocale", gameLanguage);
         EnsureRequiredSettings(lines, selectedRealm);
-        lines.RemoveAll(line =>
-            line.Contains("realmlist", StringComparison.OrdinalIgnoreCase));
-        lines.Add($"SET realmlist \"{launcherInfo.RealmList}\"");
+        EnsurePandaWowLogonSettings(lines, logonHost);
 
         if (File.Exists(configPath))
         {
@@ -51,6 +51,7 @@ public sealed class GameConfigurationService
     public async Task WriteLocaleAsync(
         string gameDirectory,
         string gameLanguage,
+        string logonHost,
         CancellationToken cancellationToken = default)
     {
         var wtfDirectory = SafeGamePath.Resolve(gameDirectory, "WTF");
@@ -64,6 +65,7 @@ public sealed class GameConfigurationService
         ReplaceOrAddSetting(lines, "installLocale", gameLanguage);
         AddSettingIfMissing(lines, "accounttype", AccountType);
         AddSettingIfMissing(lines, "realmName", DefaultRealmName);
+        EnsurePandaWowLogonSettings(lines, logonHost);
 
         if (File.Exists(configPath))
         {
@@ -82,6 +84,13 @@ public sealed class GameConfigurationService
             string.IsNullOrWhiteSpace(selectedRealm)
                 ? DefaultRealmName
                 : selectedRealm.Trim());
+    }
+
+    private static void EnsurePandaWowLogonSettings(List<string> lines, string logonHost)
+    {
+        var host = LauncherLogonHosts.Normalize(logonHost);
+        ReplaceOrAddSetting(lines, "portal", host);
+        ReplaceOrAddSetting(lines, "realmlist", host);
     }
 
     private static void AddSettingIfMissing(

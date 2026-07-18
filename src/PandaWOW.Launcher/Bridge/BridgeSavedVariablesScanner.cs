@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Globalization;
 using Microsoft.Data.Sqlite;
 using PandaWOW.Launcher.Diagnostics;
 
@@ -10,6 +11,8 @@ internal sealed class BridgeSavedVariablesScanner(string databasePath)
 {
     private const string SavedVariablesRelativePath = "WTF/Account";
     private const string SavedVariablesFileName = "pandawow_bridge.lua";
+    private const string WimSavedVariablesFileName = "WIM.lua";
+    private const string WimWorldHistoryOwnerName = "__wim_world__";
 
     public BridgeScanResult Scan(string gameDirectory)
     {
@@ -43,6 +46,15 @@ internal sealed class BridgeSavedVariablesScanner(string databasePath)
             .Order(StringComparer.OrdinalIgnoreCase)
             .ToArray();
 
+        var wimFiles = Directory.EnumerateDirectories(accountRoot)
+            .Select(accountDirectory => Path.Combine(
+                accountDirectory,
+                "SavedVariables",
+                WimSavedVariablesFileName))
+            .Where(File.Exists)
+            .Order(StringComparer.OrdinalIgnoreCase)
+            .ToArray();
+
         var imported = 0;
         var failed = 0;
         var characters = 0;
@@ -64,7 +76,25 @@ internal sealed class BridgeSavedVariablesScanner(string databasePath)
             }
         }
 
-        return new BridgeScanResult(files.Length, imported, failed, characters);
+        foreach (var file in wimFiles)
+        {
+            try
+            {
+                ImportWimFile(connection, accountRoot, file);
+                imported++;
+            }
+            catch (Exception error)
+            {
+                failed++;
+                LauncherLog.Error(
+                    "Bridge",
+                    $"Could not import WIM SavedVariables file {file}.",
+                    error);
+                RecordFailure(connection, file, error.Message);
+            }
+        }
+
+        return new BridgeScanResult(files.Length + wimFiles.Length, imported, failed, characters);
     }
 
     private static int ImportFile(
@@ -106,7 +136,13 @@ internal sealed class BridgeSavedVariablesScanner(string databasePath)
         }
 
         ReplaceCalendarEvents(connection, transaction, accountId, root);
+        ImportEncounteredCharacters(connection, transaction, accountId, root);
         var importedPvpEventIds = ImportPvpEvents(
+            connection,
+            transaction,
+            accountId,
+            root);
+        var importedChatEventIds = ImportChatMessages(
             connection,
             transaction,
             accountId,
@@ -123,7 +159,659 @@ internal sealed class BridgeSavedVariablesScanner(string databasePath)
         ImportNotes(connection, transaction, accountId, filePath);
         transaction.Commit();
         TryClearImportedPvpEvents(filePath, importedPvpEventIds);
+        TryClearImportedChatEvents(filePath, importedChatEventIds);
         return imported;
+    }
+
+    private static void ImportWimFile(
+        SqliteConnection connection,
+        string accountRoot,
+        string filePath)
+    {
+        var json = LuaSavedVariableReader.TryReadVariableAsJson(
+            filePath,
+            LuaSavedVariableReader.WimHistoryVariableName);
+        if (string.IsNullOrWhiteSpace(json))
+        {
+            return;
+        }
+
+        var accountKey = GetAccountKey(accountRoot, filePath);
+        var source = new FileInfo(filePath);
+        var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(json)));
+
+        using var document = JsonDocument.Parse(json);
+        using var transaction = connection.BeginTransaction();
+        var accountId = UpsertAccount(
+            connection,
+            transaction,
+            accountKey,
+            filePath,
+            source.LastWriteTimeUtc);
+
+        var imported = ImportWimHistory(
+            connection,
+            transaction,
+            accountId,
+            document.RootElement);
+        RecordImport(
+            connection,
+            transaction,
+            filePath,
+            accountId,
+            source.Length,
+            source.LastWriteTimeUtc,
+            hash,
+            0);
+        transaction.Commit();
+
+        LauncherLog.Info(
+            "Bridge",
+            $"Imported {imported} WIM history message(s) from {filePath}.");
+    }
+
+    private static int ImportWimHistory(
+        SqliteConnection connection,
+        SqliteTransaction transaction,
+        long accountId,
+        JsonElement root)
+    {
+        if (root.ValueKind != JsonValueKind.Object)
+        {
+            return 0;
+        }
+
+        var imported = 0;
+        foreach (var realmProperty in root.EnumerateObject())
+        {
+            if (realmProperty.Value.ValueKind != JsonValueKind.Object) continue;
+            var realm = realmProperty.Name;
+            foreach (var characterProperty in realmProperty.Value.EnumerateObject())
+            {
+                if (characterProperty.Value.ValueKind != JsonValueKind.Object) continue;
+                var ownerName = characterProperty.Name;
+                var ownerCharacterId = ownerName.Equals(
+                    WimWorldHistoryOwnerName,
+                    StringComparison.OrdinalIgnoreCase)
+                    ? ResolveOrCreateWimWorldCharacterId(connection, transaction, accountId, realm)
+                    : ResolveCharacterId(
+                        connection,
+                        transaction,
+                        accountId,
+                        null,
+                        realm,
+                        ownerName);
+
+                foreach (var conversationProperty in characterProperty.Value.EnumerateObject())
+                {
+                    if (conversationProperty.NameEquals("info")
+                        || conversationProperty.Value.ValueKind is not (
+                            JsonValueKind.Object or JsonValueKind.Array))
+                    {
+                        continue;
+                    }
+
+                    imported += ImportWimConversation(
+                        connection,
+                        transaction,
+                        accountId,
+                        ownerCharacterId,
+                        realm,
+                        ownerName,
+                        conversationProperty.Name,
+                        conversationProperty.Value);
+                }
+            }
+        }
+
+        return imported;
+    }
+
+    private static int ImportWimConversation(
+        SqliteConnection connection,
+        SqliteTransaction transaction,
+        long accountId,
+        long? ownerCharacterId,
+        string realm,
+        string ownerName,
+        string conversationName,
+        JsonElement conversation)
+    {
+        var imported = 0;
+        foreach (var entry in EnumerateWimMessages(conversation))
+        {
+            var kind = MapWimKind(entry, conversationName);
+            if (kind is null) continue;
+
+            var characterId = kind == "world"
+                ? ResolveOrCreateWimWorldCharacterId(connection, transaction, accountId, realm)
+                : ownerCharacterId;
+            if (characterId is null)
+            {
+                continue;
+            }
+            var targetCharacterId = characterId.Value;
+
+            var occurredAt = entry.GetNullableInt64("time");
+            var message = entry.GetStringOrEmpty("msg");
+            if (occurredAt is null || string.IsNullOrWhiteSpace(message))
+            {
+                continue;
+            }
+
+            var sender = entry.GetNullableString("from");
+            var eventOwnerName = kind == "world" ? WimWorldHistoryOwnerName : ownerName;
+            var normalizedConversationName = kind == "world"
+                ? CanonicalWorldChannelName(conversationName) ?? conversationName
+                : conversationName;
+            var channelName = kind == "world"
+                ? CanonicalWorldChannelName(entry.GetNullableString("channelName") ?? conversationName) ?? conversationName
+                : entry.GetNullableString("channelName") ?? conversationName;
+            var eventId = ComputeWimEventId(
+                realm,
+                eventOwnerName,
+                normalizedConversationName,
+                entry,
+                occurredAt.Value,
+                sender,
+                message);
+            var sessionId = kind is "party" or "raid" or "instance"
+                ? BuildWimSessionId(realm, ownerName, conversationName, kind, occurredAt.Value)
+                : null;
+            if (sessionId is not null)
+            {
+                UpsertWimChatSession(
+                    connection,
+                    transaction,
+                    targetCharacterId,
+                    sessionId,
+                    kind,
+                    conversationName,
+                    occurredAt.Value,
+                    entry);
+            }
+
+            UpsertSeenCharacter(
+                connection,
+                transaction,
+                accountId: null,
+                realm,
+                sender,
+                "wim",
+                occurredAt.Value,
+                guid: null,
+                className: null,
+                classToken: null,
+                raceName: null,
+                raceToken: null,
+                sex: null,
+                level: null,
+                guildName: null,
+                guildRankName: null,
+                guildRankIndex: null,
+                zone: null,
+                online: null,
+                payloadJson: entry.GetRawText());
+
+            using var command = connection.CreateCommand();
+            command.Transaction = transaction;
+            command.CommandText =
+                """
+                INSERT OR IGNORE INTO bridge_chat_messages(
+                    character_id, event_id, kind, occurred_at, sender,
+                    message, channel_name, session_id, payload_json)
+                VALUES(
+                    $characterId, $eventId, $kind, $occurredAt, $sender,
+                    $message, $channelName, $sessionId, $payloadJson);
+                """;
+            command.Parameters.AddWithValue("$characterId", targetCharacterId);
+            command.Parameters.AddWithValue("$eventId", eventId);
+            command.Parameters.AddWithValue("$kind", kind);
+            command.Parameters.AddWithValue("$occurredAt", occurredAt.Value);
+            command.AddNullable("$sender", sender);
+            command.Parameters.AddWithValue("$message", message);
+            command.AddNullable("$channelName", channelName);
+            command.AddNullable("$sessionId", sessionId);
+            command.Parameters.AddWithValue("$payloadJson", entry.GetRawText());
+            imported += command.ExecuteNonQuery();
+        }
+
+        return imported;
+    }
+
+    private static IEnumerable<JsonElement> EnumerateWimMessages(JsonElement conversation)
+    {
+        if (conversation.ValueKind == JsonValueKind.Array)
+        {
+            return conversation.EnumerateArray()
+                .Where(entry => entry.ValueKind == JsonValueKind.Object);
+        }
+
+        return conversation.EnumerateObject()
+            .Where(property => int.TryParse(property.Name, out _)
+                               && property.Value.ValueKind == JsonValueKind.Object)
+            .OrderBy(property => int.Parse(property.Name, CultureInfo.InvariantCulture))
+            .Select(property => property.Value);
+    }
+
+    private static string? MapWimKind(JsonElement entry, string conversationName)
+    {
+        var type = entry.GetNullableInt64("type");
+        if (type == 1) return "whisper";
+        if (type != 2) return null;
+
+        var eventName = NormalizeWimEventName(entry.GetNullableString("event"));
+        if (eventName.Length == 0 && IsWorldChannel(conversationName))
+        {
+            return "world";
+        }
+
+        if (eventName.Equals("CHANNEL", StringComparison.OrdinalIgnoreCase))
+        {
+            var channel = (entry.GetNullableString("channelName") ?? conversationName).Trim();
+            return IsWorldChannel(channel)
+                   || IsWorldChannel(conversationName)
+                   || entry.GetNullableInt64("channelNumber") is > 0
+                ? "world"
+                : null;
+        }
+
+        return eventName.ToUpperInvariant() switch
+        {
+            "GUILD" => "guild",
+            "OFFICER" => "officer",
+            "SAY" => "say",
+            "YELL" => "yell",
+            "PARTY" or "PARTY_LEADER" => "party",
+            "RAID" or "RAID_LEADER" or "RAID_WARNING" => "raid",
+            "INSTANCE_CHAT" or "INSTANCE_CHAT_LEADER" => "instance",
+            _ => null
+        };
+    }
+
+    private static string NormalizeWimEventName(string? eventName)
+    {
+        var normalized = (eventName ?? string.Empty).Trim();
+        const string prefix = "CHAT_MSG_";
+        return normalized.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)
+            ? normalized[prefix.Length..]
+            : normalized;
+    }
+
+    private static bool IsWorldChannel(string channelName) =>
+        CanonicalWorldChannelName(channelName) is not null;
+
+    private static string? CanonicalWorldChannelName(string? channelName)
+    {
+        if (string.IsNullOrWhiteSpace(channelName))
+        {
+            return null;
+        }
+
+        var trimmed = channelName.Trim();
+        foreach (var token in EnumerateChannelNameTokens(trimmed))
+        {
+            if (token.Equals("world", StringComparison.OrdinalIgnoreCase)) return "world";
+            if (token.Equals("world_ru", StringComparison.OrdinalIgnoreCase)) return "world_ru";
+        }
+
+        return null;
+    }
+
+    private static IEnumerable<string> EnumerateChannelNameTokens(string channelName)
+    {
+        yield return channelName;
+
+        var dashIndex = channelName.IndexOf(" - ", StringComparison.Ordinal);
+        if (dashIndex > 0)
+        {
+            var beforeDash = channelName[..dashIndex].Trim();
+            yield return beforeDash;
+
+            var dotBeforeDashIndex = beforeDash.IndexOf('.');
+            if (dotBeforeDashIndex >= 0 && dotBeforeDashIndex + 1 < beforeDash.Length)
+            {
+                yield return beforeDash[(dotBeforeDashIndex + 1)..].Trim();
+            }
+        }
+
+        var dotIndex = channelName.IndexOf('.');
+        if (dotIndex >= 0 && dotIndex + 1 < channelName.Length)
+        {
+            yield return channelName[(dotIndex + 1)..].Trim();
+        }
+    }
+
+    private static string BuildWimSessionId(
+        string realm,
+        string ownerName,
+        string conversationName,
+        string kind,
+        long occurredAt)
+    {
+        var day = DateTimeOffset.FromUnixTimeSeconds(occurredAt)
+            .UtcDateTime
+            .ToString("yyyyMMdd", CultureInfo.InvariantCulture);
+        return "wim-" + StableToken($"{realm}|{ownerName}|{conversationName}|{kind}|{day}");
+    }
+
+    private static void UpsertWimChatSession(
+        SqliteConnection connection,
+        SqliteTransaction transaction,
+        long characterId,
+        string sessionId,
+        string kind,
+        string conversationName,
+        long occurredAt,
+        JsonElement entry)
+    {
+        using var command = connection.CreateCommand();
+        command.Transaction = transaction;
+        command.CommandText =
+            """
+            INSERT INTO bridge_chat_sessions(
+                character_id, session_id, kind, name, started_at,
+                instance_name, instance_type, difficulty_name, group_size,
+                payload_json)
+            VALUES(
+                $characterId, $sessionId, $kind, $name, $startedAt,
+                $instanceName, $instanceType, $difficultyName, $groupSize,
+                $payloadJson)
+            ON CONFLICT(character_id, session_id) DO UPDATE SET
+                started_at = MIN(started_at, excluded.started_at),
+                payload_json = excluded.payload_json;
+            """;
+        command.Parameters.AddWithValue("$characterId", characterId);
+        command.Parameters.AddWithValue("$sessionId", sessionId);
+        command.Parameters.AddWithValue("$kind", kind);
+        command.Parameters.AddWithValue("$name", conversationName);
+        command.Parameters.AddWithValue("$startedAt", occurredAt);
+        command.AddNullable("$instanceName", kind == "instance" ? conversationName : null);
+        command.AddNullable("$instanceType", kind == "instance" ? "instance" : null);
+        command.AddNullable("$difficultyName", null);
+        command.AddNullable("$groupSize", null);
+        command.Parameters.AddWithValue("$payloadJson", entry.GetRawText());
+        command.ExecuteNonQuery();
+    }
+
+    private static string ComputeWimEventId(
+        string realm,
+        string ownerName,
+        string conversationName,
+        JsonElement entry,
+        long occurredAt,
+        string? sender,
+        string message)
+    {
+        var source = string.Join(
+            "|",
+            "wim",
+            realm,
+            ownerName,
+            conversationName,
+            entry.GetNullableString("event") ?? string.Empty,
+            CanonicalWorldChannelName(entry.GetNullableString("channelName"))
+            ?? entry.GetNullableString("channelName")
+            ?? string.Empty,
+            entry.GetNullableInt64("type")?.ToString(CultureInfo.InvariantCulture) ?? string.Empty,
+            occurredAt.ToString(CultureInfo.InvariantCulture),
+            sender ?? string.Empty,
+            message);
+        return "wim-" + StableToken(source);
+    }
+
+    private static string StableToken(string source) =>
+        Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(source)))[..24]
+            .ToLowerInvariant();
+
+    private static void ImportEncounteredCharacters(
+        SqliteConnection connection,
+        SqliteTransaction transaction,
+        long accountId,
+        JsonElement root)
+    {
+        if (!root.TryGetProperty("encounteredCharacters", out var characters)
+            || characters.ValueKind != JsonValueKind.Array)
+        {
+            return;
+        }
+
+        foreach (var character in characters.EnumerateArray())
+        {
+            var name = character.GetNullableString("name");
+            var realm = character.GetNullableString("realm");
+            var observedAt = character.GetNullableInt64("lastSeenAt")
+                             ?? character.GetNullableInt64("firstSeenAt")
+                             ?? root.GetNullableInt64("generatedAt")
+                             ?? 0;
+            UpsertSeenCharacter(
+                connection,
+                transaction,
+                accountId,
+                realm,
+                name,
+                "addon",
+                observedAt,
+                character.GetNullableString("guid"),
+                character.GetNullableString("className"),
+                character.GetNullableString("classToken"),
+                character.GetNullableString("raceName"),
+                character.GetNullableString("raceToken"),
+                character.GetNullableInt64("sex"),
+                character.GetNullableInt64("level"),
+                character.GetNullableString("guildName"),
+                character.GetNullableString("guildRankName"),
+                character.GetNullableInt64("guildRankIndex"),
+                character.GetNullableString("zone"),
+                character.TryGetProperty("online", out var online)
+                    && online.ValueKind is JsonValueKind.True or JsonValueKind.False
+                    ? online.GetBoolean()
+                    : null,
+                character.GetRawText());
+            UpsertSeenCharacterNote(
+                connection,
+                transaction,
+                realm,
+                name,
+                "guild",
+                character.GetNullableString("note"),
+                observedAt,
+                character.GetNullableString("guildName"),
+                character.GetRawText());
+            UpsertSeenCharacterNote(
+                connection,
+                transaction,
+                realm,
+                name,
+                "officer",
+                character.GetNullableString("officerNote"),
+                observedAt,
+                character.GetNullableString("guildName"),
+                character.GetRawText());
+        }
+    }
+
+    private static long? UpsertSeenCharacter(
+        SqliteConnection connection,
+        SqliteTransaction transaction,
+        long? accountId,
+        string? realm,
+        string? name,
+        string source,
+        long observedAt,
+        string? guid,
+        string? className,
+        string? classToken,
+        string? raceName,
+        string? raceToken,
+        long? sex,
+        long? level,
+        string? guildName,
+        string? guildRankName,
+        long? guildRankIndex,
+        string? zone,
+        bool? online,
+        string payloadJson)
+    {
+        var (shortName, resolvedRealm) = SplitSeenCharacterName(name, realm);
+        if (string.IsNullOrWhiteSpace(shortName) || string.IsNullOrWhiteSpace(resolvedRealm))
+        {
+            return null;
+        }
+
+        using var command = connection.CreateCommand();
+        command.Transaction = transaction;
+        command.CommandText =
+            """
+            INSERT INTO bridge_seen_characters(
+                account_id, realm, name, guid, class_name, class_token,
+                race_name, race_token, sex, level, guild_name,
+                guild_rank_name, guild_rank_index, zone, online,
+                first_seen_at, last_seen_at, last_source, imported_utc,
+                payload_json)
+            VALUES(
+                $accountId, $realm, $name, $guid, $className, $classToken,
+                $raceName, $raceToken, $sex, $level, $guildName,
+                $guildRankName, $guildRankIndex, $zone, $online,
+                $observedAt, $observedAt, $source, $importedUtc,
+                $payloadJson)
+            ON CONFLICT(realm, name) DO UPDATE SET
+                account_id = COALESCE(excluded.account_id, bridge_seen_characters.account_id),
+                guid = COALESCE(excluded.guid, bridge_seen_characters.guid),
+                class_name = COALESCE(excluded.class_name, bridge_seen_characters.class_name),
+                class_token = COALESCE(excluded.class_token, bridge_seen_characters.class_token),
+                race_name = COALESCE(excluded.race_name, bridge_seen_characters.race_name),
+                race_token = COALESCE(excluded.race_token, bridge_seen_characters.race_token),
+                sex = COALESCE(excluded.sex, bridge_seen_characters.sex),
+                level = COALESCE(excluded.level, bridge_seen_characters.level),
+                guild_name = COALESCE(excluded.guild_name, bridge_seen_characters.guild_name),
+                guild_rank_name = COALESCE(excluded.guild_rank_name, bridge_seen_characters.guild_rank_name),
+                guild_rank_index = COALESCE(excluded.guild_rank_index, bridge_seen_characters.guild_rank_index),
+                zone = COALESCE(excluded.zone, bridge_seen_characters.zone),
+                online = COALESCE(excluded.online, bridge_seen_characters.online),
+                first_seen_at = MIN(bridge_seen_characters.first_seen_at, excluded.first_seen_at),
+                last_seen_at = MAX(bridge_seen_characters.last_seen_at, excluded.last_seen_at),
+                last_source = excluded.last_source,
+                imported_utc = excluded.imported_utc,
+                payload_json = excluded.payload_json
+            RETURNING id;
+            """;
+        command.AddNullable("$accountId", accountId);
+        command.Parameters.AddWithValue("$realm", resolvedRealm);
+        command.Parameters.AddWithValue("$name", shortName);
+        command.AddNullable("$guid", guid);
+        command.AddNullable("$className", className);
+        command.AddNullable("$classToken", classToken);
+        command.AddNullable("$raceName", raceName);
+        command.AddNullable("$raceToken", raceToken);
+        command.AddNullable("$sex", sex);
+        command.AddNullable("$level", level);
+        command.AddNullable("$guildName", guildName);
+        command.AddNullable("$guildRankName", guildRankName);
+        command.AddNullable("$guildRankIndex", guildRankIndex);
+        command.AddNullable("$zone", zone);
+        command.AddNullable("$online", online is null ? null : online.Value ? 1 : 0);
+        command.Parameters.AddWithValue("$observedAt", observedAt);
+        command.Parameters.AddWithValue("$source", source);
+        command.Parameters.AddWithValue("$importedUtc", DateTime.UtcNow.ToString("O"));
+        command.Parameters.AddWithValue("$payloadJson", payloadJson);
+        return command.ExecuteScalar() is long id ? id : null;
+    }
+
+    private static void UpsertSeenCharacterNote(
+        SqliteConnection connection,
+        SqliteTransaction transaction,
+        string? realm,
+        string? name,
+        string noteKind,
+        string? note,
+        long observedAt,
+        string? guildName,
+        string payloadJson)
+    {
+        if (string.IsNullOrWhiteSpace(note)) return;
+        var (shortName, resolvedRealm) = SplitSeenCharacterName(name, realm);
+        if (string.IsNullOrWhiteSpace(shortName) || string.IsNullOrWhiteSpace(resolvedRealm))
+        {
+            return;
+        }
+
+        var characterId = UpsertSeenCharacter(
+            connection,
+            transaction,
+            accountId: null,
+            resolvedRealm,
+            shortName,
+            "note",
+            observedAt,
+            guid: null,
+            className: null,
+            classToken: null,
+            raceName: null,
+            raceToken: null,
+            sex: null,
+            level: null,
+            guildName,
+            guildRankName: null,
+            guildRankIndex: null,
+            zone: null,
+            online: null,
+            payloadJson);
+        if (characterId is null) return;
+
+        using (var existing = connection.CreateCommand())
+        {
+            existing.Transaction = transaction;
+            existing.CommandText =
+                """
+                SELECT note
+                FROM bridge_seen_character_notes
+                WHERE seen_character_id = $characterId AND note_kind = $noteKind
+                ORDER BY observed_at DESC, id DESC
+                LIMIT 1;
+                """;
+            existing.Parameters.AddWithValue("$characterId", characterId.Value);
+            existing.Parameters.AddWithValue("$noteKind", noteKind);
+            if (existing.ExecuteScalar() is string previous
+                && string.Equals(previous, note, StringComparison.Ordinal))
+            {
+                return;
+            }
+        }
+
+        using var command = connection.CreateCommand();
+        command.Transaction = transaction;
+        command.CommandText =
+            """
+            INSERT INTO bridge_seen_character_notes(
+                seen_character_id, note_kind, note, observed_at,
+                guild_name, payload_json)
+            VALUES(
+                $characterId, $noteKind, $note, $observedAt,
+                $guildName, $payloadJson);
+            """;
+        command.Parameters.AddWithValue("$characterId", characterId.Value);
+        command.Parameters.AddWithValue("$noteKind", noteKind);
+        command.Parameters.AddWithValue("$note", note);
+        command.Parameters.AddWithValue("$observedAt", observedAt);
+        command.AddNullable("$guildName", guildName);
+        command.Parameters.AddWithValue("$payloadJson", payloadJson);
+        command.ExecuteNonQuery();
+    }
+
+    private static (string? Name, string? Realm) SplitSeenCharacterName(
+        string? name,
+        string? fallbackRealm)
+    {
+        if (string.IsNullOrWhiteSpace(name)) return (null, fallbackRealm);
+        var trimmed = name.Trim();
+        var separator = trimmed.IndexOf('-');
+        if (separator <= 0)
+        {
+            return (trimmed, fallbackRealm);
+        }
+
+        return (trimmed[..separator], trimmed[(separator + 1)..]);
     }
 
     private static HashSet<string> ImportPvpEvents(
@@ -212,6 +900,162 @@ internal sealed class BridgeSavedVariablesScanner(string databasePath)
         return importedIds;
     }
 
+    private static HashSet<string> ImportChatMessages(
+        SqliteConnection connection,
+        SqliteTransaction transaction,
+        long accountId,
+        JsonElement root)
+    {
+        var importedIds = new HashSet<string>(StringComparer.Ordinal);
+        if (!root.TryGetProperty("chatEvents", out var events)
+            || events.ValueKind != JsonValueKind.Array)
+        {
+            return importedIds;
+        }
+
+        foreach (var entry in events.EnumerateArray())
+        {
+            var eventId = entry.GetStringOrEmpty("eventId").Trim();
+            var kind = entry.GetStringOrEmpty("kind").Trim();
+            var ownerGuid = entry.GetStringOrEmpty("ownerGuid").Trim();
+            var realm = entry.GetStringOrEmpty("ownerRealm").Trim();
+            var name = entry.GetStringOrEmpty("ownerName").Trim();
+            var occurredAt = entry.GetNullableInt64("occurredAt");
+            var message = entry.GetStringOrEmpty("message");
+            if (eventId.Length == 0
+                || kind is not ("world" or "guild" or "officer" or "say" or "yell"
+                    or "whisper" or "party" or "raid" or "instance")
+                || occurredAt is null
+                || message.Length == 0
+                || (ownerGuid.Length == 0 && (realm.Length == 0 || name.Length == 0)))
+            {
+                continue;
+            }
+
+            var characterId = ResolveCharacterId(
+                connection,
+                transaction,
+                accountId,
+                ownerGuid.Length > 0 ? ownerGuid : null,
+                realm,
+                name);
+            if (characterId is null)
+            {
+                continue;
+            }
+
+            var sessionId = entry.GetNullableString("sessionId");
+            if (!string.IsNullOrWhiteSpace(sessionId))
+            {
+                UpsertChatSession(
+                    connection,
+                    transaction,
+                    characterId.Value,
+                    sessionId,
+                    entry);
+            }
+
+            UpsertSeenCharacter(
+                connection,
+                transaction,
+                accountId,
+                string.IsNullOrWhiteSpace(realm) ? entry.GetNullableString("senderRealm") : realm,
+                entry.GetNullableString("sender"),
+                "chat",
+                occurredAt.Value,
+                entry.GetNullableString("senderGuid"),
+                null,
+                entry.GetNullableString("senderClassToken"),
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                entry.GetRawText());
+
+            using var command = connection.CreateCommand();
+            command.Transaction = transaction;
+            command.CommandText =
+                """
+                INSERT OR IGNORE INTO bridge_chat_messages(
+                    character_id, event_id, kind, occurred_at, sender,
+                    message, channel_name, session_id, payload_json)
+                VALUES(
+                    $characterId, $eventId, $kind, $occurredAt, $sender,
+                    $message, $channelName, $sessionId, $payloadJson);
+                """;
+            command.Parameters.AddWithValue("$characterId", characterId.Value);
+            command.Parameters.AddWithValue("$eventId", eventId);
+            command.Parameters.AddWithValue("$kind", kind);
+            command.Parameters.AddWithValue("$occurredAt", occurredAt.Value);
+            command.AddNullable("$sender", entry.GetNullableString("sender"));
+            command.Parameters.AddWithValue("$message", message);
+            command.AddNullable("$channelName", entry.GetNullableString("channelName"));
+            command.AddNullable("$sessionId", sessionId);
+            command.Parameters.AddWithValue("$payloadJson", entry.GetRawText());
+            command.ExecuteNonQuery();
+            importedIds.Add(eventId);
+        }
+
+        return importedIds;
+    }
+
+    private static void UpsertChatSession(
+        SqliteConnection connection,
+        SqliteTransaction transaction,
+        long characterId,
+        string sessionId,
+        JsonElement entry)
+    {
+        using var command = connection.CreateCommand();
+        command.Transaction = transaction;
+        command.CommandText =
+            """
+            INSERT INTO bridge_chat_sessions(
+                character_id, session_id, kind, name, started_at,
+                instance_name, instance_type, difficulty_name, group_size,
+                payload_json)
+            VALUES(
+                $characterId, $sessionId, $kind, $name, $startedAt,
+                $instanceName, $instanceType, $difficultyName, $groupSize,
+                $payloadJson)
+            ON CONFLICT(character_id, session_id) DO UPDATE SET
+                name=excluded.name,
+                instance_name=excluded.instance_name,
+                instance_type=excluded.instance_type,
+                difficulty_name=excluded.difficulty_name,
+                group_size=excluded.group_size,
+                payload_json=excluded.payload_json;
+            """;
+        command.Parameters.AddWithValue("$characterId", characterId);
+        command.Parameters.AddWithValue("$sessionId", sessionId);
+        command.Parameters.AddWithValue(
+            "$kind",
+            entry.GetNullableString("sessionKind")
+            ?? entry.GetNullableString("kind")
+            ?? "party");
+        command.Parameters.AddWithValue(
+            "$name",
+            entry.GetNullableString("sessionName")
+            ?? entry.GetNullableString("instanceName")
+            ?? "Session");
+        command.Parameters.AddWithValue(
+            "$startedAt",
+            entry.GetNullableInt64("sessionStartedAt")
+            ?? entry.GetNullableInt64("occurredAt")
+            ?? 0);
+        command.AddNullable("$instanceName", entry.GetNullableString("instanceName"));
+        command.AddNullable("$instanceType", entry.GetNullableString("instanceType"));
+        command.AddNullable("$difficultyName", entry.GetNullableString("difficultyName"));
+        command.AddNullable("$groupSize", entry.GetNullableInt64("groupSize"));
+        command.Parameters.AddWithValue("$payloadJson", entry.GetRawText());
+        command.ExecuteNonQuery();
+    }
+
     private static long? ResolveCharacterId(
         SqliteConnection connection,
         SqliteTransaction transaction,
@@ -260,6 +1104,32 @@ internal sealed class BridgeSavedVariablesScanner(string databasePath)
         return command.ExecuteScalar() is long id ? id : null;
     }
 
+    private static long ResolveOrCreateWimWorldCharacterId(
+        SqliteConnection connection,
+        SqliteTransaction transaction,
+        long accountId,
+        string realm)
+    {
+        using var command = connection.CreateCommand();
+        command.Transaction = transaction;
+        command.CommandText =
+            """
+            INSERT INTO bridge_characters(
+                account_id, realm, name, imported_utc, payload_json)
+            VALUES (
+                $accountId, $realm, $name, $importedUtc, '{}')
+            ON CONFLICT(account_id, realm, name) DO UPDATE SET
+                imported_utc = excluded.imported_utc
+            RETURNING id;
+            """;
+        command.Parameters.AddWithValue("$accountId", accountId);
+        command.Parameters.AddWithValue("$realm", realm);
+        command.Parameters.AddWithValue("$name", WimWorldHistoryOwnerName);
+        command.Parameters.AddWithValue("$importedUtc", DateTime.UtcNow.ToString("O"));
+        return (long)(command.ExecuteScalar()
+                      ?? throw new InvalidOperationException("WIM world owner upsert returned no id."));
+    }
+
     private static void TryClearImportedPvpEvents(
         string filePath,
         IReadOnlySet<string> importedIds)
@@ -305,6 +1175,79 @@ internal sealed class BridgeSavedVariablesScanner(string databasePath)
         {
             writer.WritePropertyName(property.Name);
             if (!property.NameEquals("pvpEvents")
+                || property.Value.ValueKind != JsonValueKind.Array)
+            {
+                property.Value.WriteTo(writer);
+                continue;
+            }
+
+            writer.WriteStartArray();
+            foreach (var entry in property.Value.EnumerateArray())
+            {
+                var eventId = entry.GetNullableString("eventId");
+                if (eventId is not null && importedIds.Contains(eventId))
+                {
+                    removed++;
+                    continue;
+                }
+                entry.WriteTo(writer);
+            }
+            writer.WriteEndArray();
+        }
+        writer.WriteEndObject();
+        writer.Flush();
+        return (Encoding.UTF8.GetString(stream.ToArray()), removed);
+    }
+
+    private static void TryClearImportedChatEvents(
+        string filePath,
+        IReadOnlySet<string> importedIds)
+    {
+        if (importedIds.Count == 0 || GameProcessGuard.IsGameRunning())
+        {
+            return;
+        }
+
+        try
+        {
+            var currentJson = LuaSavedVariableReader.ReadPayload(filePath);
+            var (cleanedJson, removed) = RemoveQueueEvents(
+                currentJson,
+                "chatEvents",
+                importedIds);
+            if (removed == 0)
+            {
+                return;
+            }
+
+            LuaSavedVariableWriter.WritePayload(filePath, cleanedJson);
+            LauncherLog.Info(
+                "Bridge",
+                $"Cleared {removed} imported chat message(s) from {filePath}.");
+        }
+        catch (Exception error)
+        {
+            LauncherLog.Error(
+                "Bridge",
+                $"Could not clear imported chat messages from {filePath}.",
+                error);
+        }
+    }
+
+    private static (string Json, int Removed) RemoveQueueEvents(
+        string json,
+        string propertyName,
+        IReadOnlySet<string> importedIds)
+    {
+        using var document = JsonDocument.Parse(json);
+        using var stream = new MemoryStream();
+        using var writer = new Utf8JsonWriter(stream);
+        var removed = 0;
+        writer.WriteStartObject();
+        foreach (var property in document.RootElement.EnumerateObject())
+        {
+            writer.WritePropertyName(property.Name);
+            if (!string.Equals(property.Name, propertyName, StringComparison.Ordinal)
                 || property.Value.ValueKind != JsonValueKind.Array)
             {
                 property.Value.WriteTo(writer);
@@ -1183,6 +2126,49 @@ internal sealed class BridgeSavedVariablesScanner(string databasePath)
                                       "Guild member insert returned no id."));
             }
 
+            var capturedAt = guild.GetNullableInt64("capturedAt") ?? 0;
+            UpsertSeenCharacter(
+                connection,
+                transaction,
+                accountId: null,
+                realm,
+                member.GetNullableString("name"),
+                "guild",
+                capturedAt,
+                member.GetNullableString("guid"),
+                member.GetNullableString("class"),
+                member.GetNullableString("classToken"),
+                raceName: null,
+                raceToken: null,
+                sex: null,
+                member.GetNullableInt64("level"),
+                name,
+                member.GetNullableString("rank"),
+                member.GetNullableInt64("rankIndex"),
+                member.GetNullableString("zone"),
+                member.GetBooleanOrDefault("online"),
+                member.GetRawText());
+            UpsertSeenCharacterNote(
+                connection,
+                transaction,
+                realm,
+                member.GetNullableString("name"),
+                "guild",
+                member.GetNullableString("note"),
+                capturedAt,
+                name,
+                member.GetRawText());
+            UpsertSeenCharacterNote(
+                connection,
+                transaction,
+                realm,
+                member.GetNullableString("name"),
+                "officer",
+                member.GetNullableString("officerNote"),
+                capturedAt,
+                name,
+                member.GetRawText());
+
             if (!member.TryGetProperty("professions", out var professions)
                 || professions.ValueKind != JsonValueKind.Array) continue;
             using (var delete = connection.CreateCommand())
@@ -1802,6 +2788,41 @@ internal sealed class BridgeSavedVariablesScanner(string databasePath)
                 UNIQUE(guild_id, name)
             );
 
+            CREATE TABLE IF NOT EXISTS bridge_seen_characters (
+                id INTEGER PRIMARY KEY,
+                account_id INTEGER REFERENCES bridge_accounts(id) ON DELETE SET NULL,
+                realm TEXT NOT NULL,
+                name TEXT NOT NULL,
+                guid TEXT,
+                class_name TEXT,
+                class_token TEXT,
+                race_name TEXT,
+                race_token TEXT,
+                sex INTEGER,
+                level INTEGER,
+                guild_name TEXT,
+                guild_rank_name TEXT,
+                guild_rank_index INTEGER,
+                zone TEXT,
+                online INTEGER,
+                first_seen_at INTEGER NOT NULL,
+                last_seen_at INTEGER NOT NULL,
+                last_source TEXT NOT NULL,
+                imported_utc TEXT NOT NULL,
+                payload_json TEXT NOT NULL,
+                UNIQUE(realm, name)
+            );
+
+            CREATE TABLE IF NOT EXISTS bridge_seen_character_notes (
+                id INTEGER PRIMARY KEY,
+                seen_character_id INTEGER NOT NULL REFERENCES bridge_seen_characters(id) ON DELETE CASCADE,
+                note_kind TEXT NOT NULL CHECK(note_kind IN ('guild', 'officer')),
+                note TEXT NOT NULL,
+                observed_at INTEGER NOT NULL,
+                guild_name TEXT,
+                payload_json TEXT NOT NULL
+            );
+
             CREATE TABLE IF NOT EXISTS bridge_guild_professions (
                 id INTEGER PRIMARY KEY,
                 member_id INTEGER NOT NULL REFERENCES bridge_guild_members(id) ON DELETE CASCADE,
@@ -1933,8 +2954,39 @@ internal sealed class BridgeSavedVariablesScanner(string databasePath)
                 UNIQUE(character_id, event_id)
             );
 
+            CREATE TABLE IF NOT EXISTS bridge_chat_sessions (
+                id INTEGER PRIMARY KEY,
+                character_id INTEGER NOT NULL REFERENCES bridge_characters(id) ON DELETE CASCADE,
+                session_id TEXT NOT NULL,
+                kind TEXT NOT NULL CHECK(kind IN ('party', 'raid', 'instance')),
+                name TEXT NOT NULL,
+                started_at INTEGER NOT NULL,
+                instance_name TEXT,
+                instance_type TEXT,
+                difficulty_name TEXT,
+                group_size INTEGER,
+                payload_json TEXT NOT NULL,
+                UNIQUE(character_id, session_id)
+            );
+
+            CREATE TABLE IF NOT EXISTS bridge_chat_messages (
+                id INTEGER PRIMARY KEY,
+                character_id INTEGER NOT NULL REFERENCES bridge_characters(id) ON DELETE CASCADE,
+                event_id TEXT NOT NULL,
+                kind TEXT NOT NULL CHECK(kind IN ('world', 'guild', 'officer', 'say', 'yell', 'whisper', 'party', 'raid', 'instance')),
+                occurred_at INTEGER NOT NULL,
+                sender TEXT,
+                message TEXT NOT NULL,
+                channel_name TEXT,
+                session_id TEXT,
+                payload_json TEXT NOT NULL,
+                UNIQUE(character_id, event_id)
+            );
+
             CREATE INDEX IF NOT EXISTS ix_bridge_characters_name
                 ON bridge_characters(realm, name);
+            CREATE INDEX IF NOT EXISTS ix_bridge_characters_account_realm_guild
+                ON bridge_characters(account_id, realm, guild_name, id);
             CREATE INDEX IF NOT EXISTS ix_bridge_characters_guid
                 ON bridge_characters(account_id, guid);
             CREATE INDEX IF NOT EXISTS ix_bridge_items_character_storage
@@ -1949,6 +3001,10 @@ internal sealed class BridgeSavedVariablesScanner(string databasePath)
                 ON bridge_guild_members(guild_id, name);
             CREATE INDEX IF NOT EXISTS ix_bridge_guild_professions_member
                 ON bridge_guild_professions(member_id);
+            CREATE INDEX IF NOT EXISTS ix_bridge_seen_characters_last_seen
+                ON bridge_seen_characters(last_seen_at DESC);
+            CREATE INDEX IF NOT EXISTS ix_bridge_seen_character_notes_character
+                ON bridge_seen_character_notes(seen_character_id, note_kind, observed_at DESC);
             CREATE INDEX IF NOT EXISTS ix_bridge_guild_bank_items_tab
                 ON bridge_guild_bank_items(tab_id);
             CREATE INDEX IF NOT EXISTS ix_bridge_guild_events_guild
@@ -1959,6 +3015,14 @@ internal sealed class BridgeSavedVariablesScanner(string databasePath)
                 ON bridge_calendar_events(starts_at, ends_at);
             CREATE INDEX IF NOT EXISTS ix_bridge_pvp_events_character_kind_time
                 ON bridge_pvp_events(character_id, kind, occurred_at DESC);
+            CREATE INDEX IF NOT EXISTS ix_bridge_chat_messages_character_kind_time
+                ON bridge_chat_messages(character_id, kind, occurred_at ASC);
+            CREATE INDEX IF NOT EXISTS ix_bridge_chat_messages_kind_time_character
+                ON bridge_chat_messages(kind, occurred_at DESC, character_id);
+            CREATE INDEX IF NOT EXISTS ix_bridge_chat_messages_session
+                ON bridge_chat_messages(character_id, session_id, occurred_at ASC);
+            CREATE INDEX IF NOT EXISTS ix_bridge_chat_sessions_character_kind_time
+                ON bridge_chat_sessions(character_id, kind, started_at DESC);
 
             CREATE TABLE IF NOT EXISTS bridge_notes (
                 account_id INTEGER NOT NULL REFERENCES bridge_accounts(id) ON DELETE CASCADE,
@@ -1986,8 +3050,56 @@ internal sealed class BridgeSavedVariablesScanner(string databasePath)
         EnsureColumn(connection, "bridge_guilds", "bank_captured_at", "INTEGER");
         EnsureColumn(connection, "bridge_guild_events", "occurred_at", "INTEGER");
         EnsureColumn(connection, "bridge_guild_bank_events", "occurred_at", "INTEGER");
+        RebuildChatMessagesForExpandedKinds(connection);
         BackfillEventOccurredAt(connection, "bridge_guild_events");
         BackfillEventOccurredAt(connection, "bridge_guild_bank_events");
+    }
+
+    private static void RebuildChatMessagesForExpandedKinds(SqliteConnection connection)
+    {
+        using (var inspect = connection.CreateCommand())
+        {
+            inspect.CommandText =
+                "SELECT sql FROM sqlite_master WHERE type='table' AND name='bridge_chat_messages';";
+            var sql = inspect.ExecuteScalar() as string;
+            if (sql is null || sql.Contains("'guild'", StringComparison.Ordinal))
+            {
+                return;
+            }
+        }
+
+        using var command = connection.CreateCommand();
+        command.CommandText =
+            """
+            PRAGMA foreign_keys = OFF;
+            ALTER TABLE bridge_chat_messages RENAME TO bridge_chat_messages_old;
+            CREATE TABLE bridge_chat_messages (
+                id INTEGER PRIMARY KEY,
+                character_id INTEGER NOT NULL REFERENCES bridge_characters(id) ON DELETE CASCADE,
+                event_id TEXT NOT NULL,
+                kind TEXT NOT NULL CHECK(kind IN ('world', 'guild', 'officer', 'say', 'yell', 'whisper', 'party', 'raid', 'instance')),
+                occurred_at INTEGER NOT NULL,
+                sender TEXT,
+                message TEXT NOT NULL,
+                channel_name TEXT,
+                session_id TEXT,
+                payload_json TEXT NOT NULL,
+                UNIQUE(character_id, event_id)
+            );
+            INSERT INTO bridge_chat_messages(
+                id, character_id, event_id, kind, occurred_at, sender,
+                message, channel_name, session_id, payload_json)
+            SELECT id, character_id, event_id, kind, occurred_at, sender,
+                   message, channel_name, session_id, payload_json
+            FROM bridge_chat_messages_old;
+            DROP TABLE bridge_chat_messages_old;
+            CREATE INDEX IF NOT EXISTS ix_bridge_chat_messages_character_kind_time
+                ON bridge_chat_messages(character_id, kind, occurred_at ASC);
+            CREATE INDEX IF NOT EXISTS ix_bridge_chat_messages_session
+                ON bridge_chat_messages(character_id, session_id, occurred_at ASC);
+            PRAGMA foreign_keys = ON;
+            """;
+        command.ExecuteNonQuery();
     }
 
     private static void BackfillEventOccurredAt(SqliteConnection connection, string table)

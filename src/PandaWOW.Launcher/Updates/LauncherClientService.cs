@@ -1,3 +1,4 @@
+using System.Text;
 using PandaWOW.Launcher.Configuration;
 using PandaWOW.Launcher.Diagnostics;
 using PandaWOW.Launcher.Networking;
@@ -10,8 +11,10 @@ public sealed class LauncherClientService(
     ILauncherApiClient apiClient,
     GameUpdatePlanner updatePlanner,
     GameFileDownloader downloader,
+    LegacyLauncherEnsureService legacyLauncherEnsureService,
     GameConfigurationService configurationService,
     GameProcessService processService,
+    GameVpnService vpnService,
     WineInstallService wineInstallService,
     DxvkInstallService dxvkInstallService,
     LauncherRuntimeOptions options,
@@ -66,7 +69,12 @@ public sealed class LauncherClientService(
                     useFastCheck
                         ? "Все файлы клиента актуальны (быстрая проверка)."
                         : "Все файлы клиента актуальны.",
-                    ClientState.Ready);
+                    ClientState.Ready,
+                    CreateSummary(
+                        manifest,
+                        plan,
+                        downloadedFiles: 0,
+                        deletedFiles: 0));
             }
 
             await SetClientVerificationAsync(false, null, cancellationToken);
@@ -74,7 +82,12 @@ public sealed class LauncherClientService(
                 true,
                 $"Требуют загрузки: {plan.Downloads.Count} файлов, "
                 + $"{FormatBytes(plan.DownloadBytes)}.",
-                state);
+                state,
+                CreateSummary(
+                    manifest,
+                    plan,
+                    downloadedFiles: 0,
+                    deletedFiles: 0));
         }
         catch (Exception error)
         {
@@ -136,6 +149,10 @@ public sealed class LauncherClientService(
             .ToArray();
     }
 
+    public Task<string> GetLogonHostAsync(
+        CancellationToken cancellationToken = default) =>
+        Task.FromResult(LauncherLogonHosts.Normalize(configurationStore.Current.LogonHost));
+
     public async Task<LauncherOperationResult> DownloadAndStartAsync(
         IProgress<LauncherProgress>? progress = null,
         CancellationToken cancellationToken = default)
@@ -167,6 +184,7 @@ public sealed class LauncherClientService(
                 options.GameDirectory,
                 options.GameLanguage,
                 manifest.Data.LauncherInfo,
+                configurationStore.Current.LogonHost,
                 options.SelectedRealm,
                 cancellationToken);
             dxvkInstallService.SynchronizeInstalledLibraries(
@@ -175,10 +193,15 @@ public sealed class LauncherClientService(
                 options.Use32BitClient,
                 options.EnableDxvk && options.DxvkHud);
             var launchArguments = BuildLaunchArguments();
+            var vpnSession = await vpnService.StartAsync(
+                configurationStore.Current.Vpn,
+                progress,
+                cancellationToken);
             processService.Start(
                 options.GameDirectory,
                 options.Use32BitClient,
-                launchArguments);
+                launchArguments,
+                vpnSession);
             progress?.Report(new LauncherProgress(100, "Игра запущена", string.Empty));
             return new LauncherOperationResult(
                 true,
@@ -249,11 +272,19 @@ public sealed class LauncherClientService(
                     cancellationToken);
             }
 
-            DeleteObsoleteFiles(plan.FilesToDelete);
+            await legacyLauncherEnsureService.EnsureAsync(
+                options.GameDirectory,
+                manifest.Data.LauncherInfo.LegacyLauncherUrl,
+                manifest.Data.LauncherInfo.LegacyLauncherVersion,
+                progress,
+                cancellationToken);
+
+            var deletedFiles = DeleteObsoleteFiles(plan.FilesToDelete);
             await configurationService.WriteRealmConfigurationAsync(
                 options.GameDirectory,
                 options.GameLanguage,
                 manifest.Data.LauncherInfo,
+                configurationStore.Current.LogonHost,
                 options.SelectedRealm,
                 cancellationToken);
 
@@ -274,7 +305,12 @@ public sealed class LauncherClientService(
                     false,
                     $"После загрузки проверку не прошли "
                     + $"{verificationPlan.Downloads.Count} файлов.",
-                    ClientState.Incomplete);
+                    ClientState.Incomplete,
+                    CreateSummary(
+                        manifest,
+                        verificationPlan,
+                        downloadedFiles: plan.Downloads.Count,
+                        deletedFiles: 0));
             }
 
             dxvkInstallService.SynchronizeInstalledLibraries(
@@ -299,7 +335,12 @@ public sealed class LauncherClientService(
                 plan.Downloads.Count == 0
                     ? "Клиент уже обновлён."
                     : $"Успешно обновлено файлов: {plan.Downloads.Count}.",
-                ClientState.Ready);
+                ClientState.Ready,
+                CreateSummary(
+                    manifest,
+                    plan,
+                    downloadedFiles: plan.Downloads.Count,
+                    deletedFiles: deletedFiles));
         }
         catch (Exception error)
         {
@@ -321,8 +362,9 @@ public sealed class LauncherClientService(
             cancellationToken);
     }
 
-    private static void DeleteObsoleteFiles(IEnumerable<string> paths)
+    private static int DeleteObsoleteFiles(IEnumerable<string> paths)
     {
+        var deletedFiles = 0;
         foreach (var path in paths)
         {
             if (!File.Exists(path))
@@ -332,7 +374,56 @@ public sealed class LauncherClientService(
 
             File.SetAttributes(path, FileAttributes.Normal);
             File.Delete(path);
+            deletedFiles++;
         }
+
+        return deletedFiles;
+    }
+
+    private static ClientOperationSummary CreateSummary(
+        LauncherManifest manifest,
+        GameUpdatePlan plan,
+        int downloadedFiles,
+        int deletedFiles)
+    {
+        var fingerprint = ManifestFingerprint.Compute(manifest);
+        var version = string.IsNullOrWhiteSpace(manifest.Data.LauncherInfo.LegacyLauncherVersion)
+            ? fingerprint[..12]
+            : manifest.Data.LauncherInfo.LegacyLauncherVersion;
+        return new ClientOperationSummary(
+            manifest.Files.Count,
+            downloadedFiles,
+            deletedFiles,
+            plan.DownloadBytes,
+            version,
+            manifest.SourceHost.GetLeftPart(UriPartial.Authority),
+            BuildManifestPreview(manifest),
+            DateTimeOffset.Now);
+    }
+
+    private static string BuildManifestPreview(LauncherManifest manifest)
+    {
+        var builder = new StringBuilder()
+            .AppendLine($"source: {manifest.SourceHost.GetLeftPart(UriPartial.Authority)}")
+            .AppendLine($"files: {manifest.Files.Count}")
+            .AppendLine($"legacy launcher version: {manifest.Data.LauncherInfo.LegacyLauncherVersion}")
+            .AppendLine($"legacy launcher url: {manifest.Data.LauncherInfo.LegacyLauncherUrl}")
+            .AppendLine($"realm list: {manifest.Data.LauncherInfo.RealmList}")
+            .AppendLine();
+
+        foreach (var file in manifest.Files
+                     .OrderBy(file => file.FileName, StringComparer.OrdinalIgnoreCase))
+        {
+            builder
+                .Append(file.FileName)
+                .Append(" | ")
+                .Append(file.Size)
+                .Append(" bytes | ")
+                .Append(file.Hash)
+                .AppendLine();
+        }
+
+        return builder.ToString();
     }
 
     private ClientState DetermineClientState(GameUpdatePlan plan)

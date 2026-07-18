@@ -46,7 +46,8 @@ internal static class Program
         BridgeStartupService.Run(
             gameDirectory,
             ConfigurationStore.FilePath,
-            ConfigurationStore.Current.TransferGameData);
+            ConfigurationStore.Current.TransferGameData,
+            ConfigurationStore.Current.BridgeAddonDebug);
 
         try
         {

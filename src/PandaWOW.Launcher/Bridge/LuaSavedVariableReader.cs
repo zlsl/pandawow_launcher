@@ -7,10 +7,12 @@ namespace PandaWOW.Launcher.Bridge;
 internal static class LuaSavedVariableReader
 {
     private static readonly Regex AssignmentPattern = new(
-        @"(?m)^\s*(?<name>PandaWOWBridgePayload|PandaWOWBridgeNotes)\s*=\s*",
+        @"(?m)^\s*(?<name>[A-Za-z_][A-Za-z0-9_]*)\s*=\s*",
         RegexOptions.Compiled);
     public const string PayloadVariableName = "PandaWOWBridgePayload";
     public const string NotesVariableName = "PandaWOWBridgeNotes";
+    public const string DebugVariableName = "PandaWOWBridgeDebug";
+    public const string WimHistoryVariableName = "WIM3_History";
 
     public static string ReadPayload(string filePath) =>
         LuaTableJsonConverter.ToJson(ReadVariable(filePath, PayloadVariableName));
@@ -36,6 +38,17 @@ internal static class LuaSavedVariableReader
         }
 
         return value;
+    }
+
+    public static string? TryReadVariableAsJson(string filePath, string variableName)
+    {
+        if (!File.Exists(filePath))
+        {
+            return null;
+        }
+
+        var value = TryExtractVariable(ReadAllText(filePath), variableName);
+        return value is null ? null : LuaTableJsonConverter.ToJson(value);
     }
 
     private static string ReadAllText(string filePath)

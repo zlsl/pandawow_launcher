@@ -10,6 +10,7 @@ namespace PandaWOW.Launcher.ViewModels;
 
 public sealed class CharactersWindowViewModel : ViewModelBase
 {
+    private const int ChatPageSize = 50;
     private readonly BridgeCharacterRepository _repository;
     private readonly ItemIconService _itemIconService;
     private Dictionary<int, string> _itemTextureFallback = new();
@@ -24,6 +25,21 @@ public sealed class CharactersWindowViewModel : ViewModelBase
     private BridgeCharacterDetail? _character;
     private string _searchText = string.Empty;
     private CancellationTokenSource? _suggestionCancellation;
+    private int _worldMessagesOffset;
+    private int _whisperMessagesOffset;
+    private int _sessionMessagesOffset;
+    private bool _hasMoreWorldMessages;
+    private bool _hasMoreWhisperMessages;
+    private bool _hasMoreSessionMessages;
+    private string _chatSearchText = string.Empty;
+    private string _chatSearchSender = string.Empty;
+    private string _chatSearchFrom = string.Empty;
+    private string _chatSearchTo = string.Empty;
+    private bool _includeWorldChat = true;
+    private bool _includeWhisperChat = true;
+    private bool _includeGuildChat = true;
+    private bool _includeRaidChat = true;
+    private string _chatSearchStatus = "Введите текст, ник или дату и нажмите Search.";
 
     public CharactersWindowViewModel(
         BridgeCharacterRepository repository,
@@ -61,6 +77,14 @@ public sealed class CharactersWindowViewModel : ViewModelBase
         StatGroups = [];
         Currencies = [];
         Reputations = [];
+        WorldMessages = [];
+        WhisperConversations = [];
+        SelectedWhisperMessages = [];
+        ChatSessions = [];
+        SelectedSessionMessages = [];
+        ChatSearchResults = [];
+        WorldAuthors = [];
+        CharacterTimeline = [];
         SearchSuggestions = [];
         SearchSuggestions.CollectionChanged += (_, _) =>
             OnPropertyChanged(nameof(HasSearchSuggestions));
@@ -74,6 +98,7 @@ public sealed class CharactersWindowViewModel : ViewModelBase
             _ => OpenReforge(),
             _ => Character is not null && Character.Equipment.Count > 0);
         SearchCommand = new RelayCommand(_ => ExecuteSearch(), _ => !string.IsNullOrWhiteSpace(SearchText));
+        ChatSearchCommand = new RelayCommand(_ => SearchChatMessages(), _ => Character is not null);
         LeftEquipmentSlots = CreateSlots(PlacementMode.Right, 1, 2, 3, 15, 5, 4, 19, 9);
         RightEquipmentSlots = CreateSlots(PlacementMode.Left, 10, 6, 7, 8, 11, 12, 13, 14);
         WeaponSlots = CreateSlots(PlacementMode.Top, 16, 17, 18);
@@ -180,12 +205,244 @@ public sealed class CharactersWindowViewModel : ViewModelBase
             PopulateQuests();
             PopulateExtensions();
             CharacterNotes.Refresh();
+            PopulateTimeline();
         }
     }
 
     public ObservableCollection<StatGroupViewModel> StatGroups { get; }
     public ObservableCollection<CurrencyViewModel> Currencies { get; }
     public ObservableCollection<BridgeReputationRecord> Reputations { get; }
+    public ObservableCollection<BridgeChatMessageRecord> WorldMessages { get; }
+    public ObservableCollection<BridgeWhisperConversationRecord> WhisperConversations { get; }
+    public ObservableCollection<BridgeChatSessionRecord> ChatSessions { get; }
+    public ObservableCollection<BridgeChatMessageRecord> SelectedSessionMessages { get; }
+    public ObservableCollection<BridgeChatSearchResultRecord> ChatSearchResults { get; }
+    public ObservableCollection<BridgeWorldAuthorRecord> WorldAuthors { get; }
+    public ObservableCollection<CharacterTimelineItemViewModel> CharacterTimeline { get; }
+    public RelayCommand ChatSearchCommand { get; }
+
+    public string ChatSearchText
+    {
+        get => _chatSearchText;
+        set => SetProperty(ref _chatSearchText, value);
+    }
+
+    public string ChatSearchSender
+    {
+        get => _chatSearchSender;
+        set => SetProperty(ref _chatSearchSender, value);
+    }
+
+    public string ChatSearchFrom
+    {
+        get => _chatSearchFrom;
+        set => SetProperty(ref _chatSearchFrom, value);
+    }
+
+    public string ChatSearchTo
+    {
+        get => _chatSearchTo;
+        set => SetProperty(ref _chatSearchTo, value);
+    }
+
+    public bool IncludeWorldChat
+    {
+        get => _includeWorldChat;
+        set => SetProperty(ref _includeWorldChat, value);
+    }
+
+    public bool IncludeWhisperChat
+    {
+        get => _includeWhisperChat;
+        set => SetProperty(ref _includeWhisperChat, value);
+    }
+
+    public bool IncludeGuildChat
+    {
+        get => _includeGuildChat;
+        set => SetProperty(ref _includeGuildChat, value);
+    }
+
+    public bool IncludeRaidChat
+    {
+        get => _includeRaidChat;
+        set => SetProperty(ref _includeRaidChat, value);
+    }
+
+    public string ChatSearchStatus
+    {
+        get => _chatSearchStatus;
+        private set => SetProperty(ref _chatSearchStatus, value);
+    }
+
+    public bool HasChatSearchResults => ChatSearchResults.Count > 0;
+    public bool HasWorldAuthors => WorldAuthors.Count > 0;
+    public bool HasTimeline => CharacterTimeline.Count > 0;
+
+    private BridgeWhisperConversationRecord? _selectedWhisperConversation;
+    public BridgeWhisperConversationRecord? SelectedWhisperConversation
+    {
+        get => _selectedWhisperConversation;
+        set
+        {
+            if (!SetProperty(ref _selectedWhisperConversation, value)) return;
+            SelectedWhisperMessages.Clear();
+            _whisperMessagesOffset = 0;
+            _hasMoreWhisperMessages = true;
+            LoadOlderWhisperMessages();
+            OnPropertyChanged(nameof(SelectedWhisperMessages));
+            OnPropertyChanged(nameof(HasSelectedWhisperMessages));
+        }
+    }
+
+    private BridgeChatSessionRecord? _selectedChatSession;
+    public BridgeChatSessionRecord? SelectedChatSession
+    {
+        get => _selectedChatSession;
+        set
+        {
+            if (!SetProperty(ref _selectedChatSession, value)) return;
+            SelectedSessionMessages.Clear();
+            _sessionMessagesOffset = 0;
+            _hasMoreSessionMessages = true;
+            LoadOlderSessionMessages();
+            OnPropertyChanged(nameof(SelectedSessionMessages));
+            OnPropertyChanged(nameof(HasSelectedSessionMessages));
+        }
+    }
+
+    public ObservableCollection<BridgeChatMessageRecord> SelectedWhisperMessages { get; } = [];
+    public bool HasWorldMessages => WorldMessages.Count > 0;
+    public bool HasWhisperConversations => WhisperConversations.Count > 0;
+    public bool HasSelectedWhisperMessages => SelectedWhisperMessages.Count > 0;
+    public bool HasChatSessions => ChatSessions.Count > 0;
+    public bool HasSelectedSessionMessages => SelectedSessionMessages.Count > 0;
+
+    public bool LoadOlderWorldMessages() =>
+        LoadOlderMessages(
+            WorldMessages,
+            ref _worldMessagesOffset,
+            ref _hasMoreWorldMessages,
+            () => Character is null
+                ? []
+                : _repository.GetCommonChatMessages(
+                    Character.Id,
+                    _worldMessagesOffset,
+                    ChatPageSize),
+            nameof(WorldMessages),
+            nameof(HasWorldMessages));
+
+    public bool LoadOlderWhisperMessages() =>
+        LoadOlderMessages(
+            SelectedWhisperMessages,
+            ref _whisperMessagesOffset,
+            ref _hasMoreWhisperMessages,
+            () => Character is null || SelectedWhisperConversation is null
+                ? []
+                : _repository.GetWhisperMessages(
+                    Character.Id,
+                    SelectedWhisperConversation.Participant,
+                    _whisperMessagesOffset,
+                    ChatPageSize),
+            nameof(SelectedWhisperMessages),
+            nameof(HasSelectedWhisperMessages));
+
+    public bool LoadOlderSessionMessages() =>
+        LoadOlderMessages(
+            SelectedSessionMessages,
+            ref _sessionMessagesOffset,
+            ref _hasMoreSessionMessages,
+            () => Character is null || SelectedChatSession is null
+                ? []
+                : _repository.GetChatSessionMessages(
+                    Character.Id,
+                    SelectedChatSession,
+                    _sessionMessagesOffset,
+                    ChatPageSize),
+            nameof(SelectedSessionMessages),
+            nameof(HasSelectedSessionMessages));
+
+    private bool LoadOlderMessages(
+        ObservableCollection<BridgeChatMessageRecord> target,
+        ref int offset,
+        ref bool hasMore,
+        Func<IReadOnlyList<BridgeChatMessageRecord>> load,
+        string collectionPropertyName,
+        string hasMessagesPropertyName)
+    {
+        if (!hasMore) return false;
+        var page = load();
+        if (page.Count == 0)
+        {
+            hasMore = false;
+            return false;
+        }
+
+        for (var index = page.Count - 1; index >= 0; index--)
+        {
+            target.Insert(0, page[index]);
+        }
+        offset += page.Count;
+        hasMore = page.Count >= ChatPageSize;
+        OnPropertyChanged(collectionPropertyName);
+        OnPropertyChanged(hasMessagesPropertyName);
+        OnPropertyChanged(nameof(ChatSummaryText));
+        return true;
+    }
+
+    private void SearchChatMessages()
+    {
+        ChatSearchResults.Clear();
+        if (Character is null)
+        {
+            ChatSearchStatus = "Выберите персонажа для поиска.";
+            OnPropertyChanged(nameof(HasChatSearchResults));
+            return;
+        }
+
+        var from = ParseFilterDate(ChatSearchFrom, isEndOfDay: false);
+        var to = ParseFilterDate(ChatSearchTo, isEndOfDay: true);
+        if (!string.IsNullOrWhiteSpace(ChatSearchFrom) && from is null)
+        {
+            ChatSearchStatus = "Дата от: используйте формат dd.MM.yyyy.";
+            OnPropertyChanged(nameof(HasChatSearchResults));
+            return;
+        }
+        if (!string.IsNullOrWhiteSpace(ChatSearchTo) && to is null)
+        {
+            ChatSearchStatus = "Дата до: используйте формат dd.MM.yyyy.";
+            OnPropertyChanged(nameof(HasChatSearchResults));
+            return;
+        }
+
+        foreach (var result in _repository.SearchChatMessages(
+                     Character.Id,
+                     ChatSearchText,
+                     ChatSearchSender,
+                     from,
+                     to,
+                     IncludeWorldChat,
+                     IncludeWhisperChat,
+                     IncludeGuildChat,
+                     IncludeRaidChat,
+                     200))
+        {
+            ChatSearchResults.Add(result);
+        }
+
+        ChatSearchStatus = ChatSearchResults.Count == 0
+            ? "Ничего не найдено."
+            : $"Найдено {ChatSearchResults.Count:N0} сообщений.";
+        OnPropertyChanged(nameof(HasChatSearchResults));
+    }
+
+    private static long? ParseFilterDate(string text, bool isEndOfDay)
+    {
+        if (string.IsNullOrWhiteSpace(text)) return null;
+        if (!DateTime.TryParse(text.Trim(), out var date)) return null;
+        var local = isEndOfDay ? date.Date.AddDays(1).AddSeconds(-1) : date.Date;
+        return new DateTimeOffset(local).ToUnixTimeSeconds();
+    }
 
     public BridgeCharacterDetail? Character
     {
@@ -221,8 +478,13 @@ public sealed class CharactersWindowViewModel : ViewModelBase
             OnPropertyChanged(nameof(HasNoAttackers));
             OnPropertyChanged(nameof(HasNoDeaths));
             OnPropertyChanged(nameof(PvpSummaryText));
+            OnPropertyChanged(nameof(ChatSummaryText));
+            OnPropertyChanged(nameof(HasChatSearchResults));
+            OnPropertyChanged(nameof(HasWorldAuthors));
+            OnPropertyChanged(nameof(HasTimeline));
             OpenGuildCommand.NotifyCanExecuteChanged();
             OpenReforgeCommand.NotifyCanExecuteChanged();
+            ChatSearchCommand.NotifyCanExecuteChanged();
         }
     }
 
@@ -289,6 +551,9 @@ public sealed class CharactersWindowViewModel : ViewModelBase
     public string PvpSummaryText => Character is null
         ? string.Empty
         : $"Убийств: {Character.Kills.Count} · атак: {Character.Attackers.Count} · смертей: {Character.Deaths.Count}";
+    public string ChatSummaryText => Character is null
+        ? string.Empty
+        : $"Messages: common {WorldMessages.Count} · whispers {WhisperConversations.Count} · sessions {ChatSessions.Count}";
     public string LocationSummaryText => Character?.Location?.ZoneText is { } zone
         ? string.IsNullOrWhiteSpace(Character.Location.SubZoneText)
             ? zone
@@ -506,7 +771,46 @@ public sealed class CharactersWindowViewModel : ViewModelBase
         StatGroups.Clear();
         Currencies.Clear();
         Reputations.Clear();
+        WorldMessages.Clear();
+        WhisperConversations.Clear();
+        SelectedWhisperMessages.Clear();
+        ChatSessions.Clear();
+        SelectedSessionMessages.Clear();
+        ChatSearchResults.Clear();
+        WorldAuthors.Clear();
+        CharacterTimeline.Clear();
+        _worldMessagesOffset = 0;
+        _whisperMessagesOffset = 0;
+        _sessionMessagesOffset = 0;
+        _hasMoreWorldMessages = true;
+        _hasMoreWhisperMessages = true;
+        _hasMoreSessionMessages = true;
+        SelectedWhisperConversation = null;
+        SelectedChatSession = null;
+        OnPropertyChanged(nameof(HasWorldMessages));
+        OnPropertyChanged(nameof(HasWhisperConversations));
+        OnPropertyChanged(nameof(HasChatSessions));
+        OnPropertyChanged(nameof(WorldMessages));
+        OnPropertyChanged(nameof(SelectedWhisperMessages));
+        OnPropertyChanged(nameof(SelectedSessionMessages));
+        OnPropertyChanged(nameof(HasChatSearchResults));
+        OnPropertyChanged(nameof(HasWorldAuthors));
+        OnPropertyChanged(nameof(HasTimeline));
         if (Character is null) return;
+
+        LoadOlderWorldMessages();
+        foreach (var conversation in Character.WhisperConversations) WhisperConversations.Add(conversation);
+        foreach (var session in Character.ChatSessions) ChatSessions.Add(session);
+        foreach (var author in _repository.GetWorldAuthors(Character.Id, 80)) WorldAuthors.Add(author);
+        SelectedWhisperConversation = WhisperConversations.FirstOrDefault();
+        SelectedChatSession = ChatSessions.FirstOrDefault();
+        OnPropertyChanged(nameof(HasWorldMessages));
+        OnPropertyChanged(nameof(HasWhisperConversations));
+        OnPropertyChanged(nameof(HasChatSessions));
+        OnPropertyChanged(nameof(WorldMessages));
+        OnPropertyChanged(nameof(SelectedWhisperMessages));
+        OnPropertyChanged(nameof(SelectedSessionMessages));
+        OnPropertyChanged(nameof(HasWorldAuthors));
 
         if (Character.Stats is { } stats)
         {
@@ -611,6 +915,95 @@ public sealed class CharactersWindowViewModel : ViewModelBase
         {
             Reputations.Add(reputation);
         }
+    }
+
+    private void PopulateTimeline()
+    {
+        CharacterTimeline.Clear();
+        if (Character is null)
+        {
+            OnPropertyChanged(nameof(HasTimeline));
+            return;
+        }
+
+        var entries = new List<CharacterTimelineItemViewModel>();
+        AddTimelineEntry(entries, "Snapshot", Character.CapturedAt, "Bridge snapshot", CharacterSubtitle, "#F2A93B", 1);
+        AddTimelineEntry(entries, "Bank", Character.BankCapturedAt, "Bank snapshot", BankCountText, "#6EA8F5", 1);
+
+        var pvpEvents = Character.Kills
+            .Concat(Character.Attackers)
+            .Concat(Character.Deaths)
+            .OrderByDescending(item => item.OccurredAt)
+            .Take(18)
+            .ToArray();
+        foreach (var entry in pvpEvents)
+        {
+            var title = entry.Kind switch
+            {
+                "kill" => "PvP kill",
+                "attacked" => "PvP attacked",
+                "death" => "PvP death",
+                _ => "PvP"
+            };
+            var color = entry.Kind switch
+            {
+                "kill" => "#45D483",
+                "attacked" => "#F5B44F",
+                "death" => "#F56E6E",
+                _ => "#F2A93B"
+            };
+            AddTimelineEntry(entries, "PvP", entry.OccurredAt, title, $"{entry.DisplayName} / {entry.LocationText}", color, 1);
+        }
+
+        if (Character.Equipment.Count > 0)
+        {
+            AddTimelineEntry(
+                entries,
+                "Gear",
+                Character.CapturedAt,
+                "Equipment snapshot",
+                $"{Character.Equipment.Count} equipped items",
+                "#A77CFF",
+                Math.Max(2, Character.Equipment.Count / 3));
+        }
+
+        if (CharacterNotes.Notes.Count > 0)
+        {
+            AddTimelineEntry(
+                entries,
+                "Notes",
+                Character.CapturedAt,
+                "Character notes",
+                $"{CharacterNotes.Notes.Count} saved notes",
+                "#72D8F2",
+                Math.Max(1, CharacterNotes.Notes.Count));
+        }
+
+        foreach (var entry in entries
+                     .OrderByDescending(item => item.OccurredAtValue ?? 0)
+                     .ThenBy(item => item.Lane))
+        {
+            CharacterTimeline.Add(entry);
+        }
+        OnPropertyChanged(nameof(HasTimeline));
+    }
+
+    private static void AddTimelineEntry(
+        List<CharacterTimelineItemViewModel> target,
+        string lane,
+        long? occurredAt,
+        string title,
+        string detail,
+        string color,
+        int weight)
+    {
+        target.Add(new CharacterTimelineItemViewModel(
+            lane,
+            occurredAt,
+            title,
+            detail,
+            color,
+            Math.Clamp(weight * 12, 28, 180)));
     }
 
     private static StatGroupViewModel BeginStatGroup(string title) => new(title);
@@ -905,6 +1298,25 @@ public sealed class StatRowViewModel(string label, string value) : ViewModelBase
 {
     public string Label { get; } = label;
     public string Value { get; } = value;
+}
+
+public sealed class CharacterTimelineItemViewModel(
+    string lane,
+    long? occurredAt,
+    string title,
+    string detail,
+    string color,
+    int barWidth) : ViewModelBase
+{
+    public string Lane { get; } = lane;
+    public long? OccurredAtValue { get; } = occurredAt;
+    public string Title { get; } = title;
+    public string Detail { get; } = detail;
+    public string Color { get; } = color;
+    public int BarWidth { get; } = barWidth;
+    public string OccurredText => OccurredAtValue is null or <= 0
+        ? "time unknown"
+        : DateTimeOffset.FromUnixTimeSeconds(OccurredAtValue.Value).ToLocalTime().ToString("dd.MM.yyyy HH:mm");
 }
 
 public sealed class CurrencyViewModel(BridgeCurrencyRecord record) : ViewModelBase

@@ -34,6 +34,9 @@ public interface ILauncherService
 
     Task<IReadOnlyList<string>> GetRealmsAsync(
         CancellationToken cancellationToken = default);
+
+    Task<string> GetLogonHostAsync(
+        CancellationToken cancellationToken = default);
 }
 
 public enum ClientState
@@ -47,7 +50,18 @@ public enum ClientState
 public sealed record LauncherOperationResult(
     bool IsSuccess,
     string Message,
-    ClientState ClientState = ClientState.Unknown);
+    ClientState ClientState = ClientState.Unknown,
+    ClientOperationSummary? Summary = null);
+
+public sealed record ClientOperationSummary(
+    int CheckedFiles,
+    int DownloadedFiles,
+    int DeletedFiles,
+    long DownloadBytes,
+    string ManifestVersion,
+    string ManifestSource,
+    string ManifestPreview,
+    DateTimeOffset CompletedAt);
 
 public sealed record LauncherProgress(
     double Percentage,

@@ -9,12 +9,12 @@
     xmlns:vm="using:PandaWOW.Launcher.ViewModels"
     Title="PandaWOW Launcher"
     Icon="avares://PandaWOW.Launcher/Assets/app.ico"
-    Width="1200"
-    Height="720"
-    MinWidth="1200"
-    MinHeight="720"
-    MaxWidth="1200"
-    MaxHeight="720"
+    Width="{Binding WindowWidth}"
+    Height="{Binding WindowHeight}"
+    MinWidth="{Binding WindowMinWidth}"
+    MinHeight="{Binding WindowMinHeight}"
+    MaxWidth="{Binding WindowMaxWidth}"
+    MaxHeight="{Binding WindowMaxHeight}"
     CanResize="False"
     CanMaximize="False"
     WindowState="Normal"
@@ -37,7 +37,7 @@
       </Border.Background>
     </Border>
 
-    <Grid RowDefinitions="84,*,132">
+    <Grid RowDefinitions="84,*,132" IsVisible="{Binding IsFullMode}">
       <Border Grid.Row="0" Classes="topBar">
         <Grid Margin="32,0" ColumnDefinitions="Auto,*,Auto">
           <StackPanel VerticalAlignment="Center" Spacing="-4">
@@ -47,7 +47,7 @@
 
           <StackPanel
               Grid.Column="1"
-              Margin="56,0,0,0"
+              Margin="40,0,0,0"
               VerticalAlignment="Center"
               Orientation="Horizontal"
               Spacing="6">
@@ -79,8 +79,11 @@
               <Button
                   Grid.Column="0"
                   Classes="accountButton accountPrimary"
-                  Command="{Binding LoginCommand}"
-                  Content="{Binding LoginButtonText}" />
+                  Command="{Binding LoginCommand}">
+                <TextBlock
+                    Classes="accountLoginText"
+                    Text="{Binding LoginButtonText}" />
+              </Button>
               <ToggleButton
                   Grid.Column="1"
                   Classes="accountButton accountArrow"
@@ -119,6 +122,19 @@
                 </Border>
               </Popup>
             </Grid>
+            <Button
+                Classes="modeToggle"
+                Command="{Binding ToggleCompactModeCommand}"
+                ToolTip.Tip="Compact mode">
+              <Path
+                  Width="18"
+                  Height="18"
+                  Data="M 3,5 L 8,5 M 3,9 L 15,9 M 10,13 L 15,13 M 3,3 L 3,7 L 9,7 L 9,3 Z M 9,11 L 9,15 L 15,15 L 15,11 Z"
+                  Stroke="#F5C36E"
+                  StrokeThickness="1.5"
+                  StrokeLineCap="Round"
+                  StrokeJoin="Round" />
+            </Button>
           </StackPanel>
         </Grid>
       </Border>
@@ -301,6 +317,11 @@
                         IsChecked="{Binding TransferGameData, Mode=TwoWay}" />
                     <CheckBox
                         Classes="settingsCheck"
+                        Content="{Binding Text.BridgeAddonDebug}"
+                        IsChecked="{Binding BridgeAddonDebug, Mode=TwoWay}"
+                        IsEnabled="{Binding TransferGameData}" />
+                    <CheckBox
+                        Classes="settingsCheck"
                         Content="{Binding Text.EnableDxvk}"
                         IsChecked="{Binding EnableDxvk, Mode=TwoWay}"
                         IsVisible="{Binding IsDxvkAvailable}" />
@@ -327,8 +348,70 @@
                         HorizontalAlignment="Stretch"
                         ItemsSource="{Binding GraphicsApiOptions}"
                         SelectedItem="{Binding SelectedGraphicsApi, Mode=TwoWay}" />
+                    <TextBlock
+                        Classes="settingsLabel"
+                        Text="Logon server" />
+                    <ComboBox
+                        HorizontalAlignment="Stretch"
+                        ItemsSource="{Binding LogonHosts}"
+                        SelectedItem="{Binding SelectedLogonHost, Mode=TwoWay}" />
                   </StackPanel>
                 </Grid>
+              </Border>
+
+              <Border Classes="settingsGroup">
+                <StackPanel Spacing="9">
+                  <TextBlock Classes="settingsLabel" Text="VPN" />
+                  <ComboBox
+                      HorizontalAlignment="Stretch"
+                      ItemsSource="{Binding VpnModeOptions}"
+                      SelectedItem="{Binding SelectedVpnMode, Mode=TwoWay}" />
+
+                  <Grid
+                      ColumnDefinitions="*,96"
+                      ColumnSpacing="10"
+                      IsVisible="{Binding IsSocks5VpnMode}">
+                    <TextBox
+                        PlaceholderText="127.0.0.1"
+                        Text="{Binding VpnSocks5Host, Mode=TwoWay}" />
+                    <TextBox
+                        Grid.Column="1"
+                        PlaceholderText="1080"
+                        Text="{Binding VpnSocks5Port, Mode=TwoWay}" />
+                  </Grid>
+                  <Grid
+                      ColumnDefinitions="*,*"
+                      ColumnSpacing="10"
+                      IsVisible="{Binding IsSocks5VpnMode}">
+                    <TextBox
+                        PlaceholderText="Логин"
+                        Text="{Binding VpnSocks5Username, Mode=TwoWay}" />
+                    <TextBox
+                        Grid.Column="1"
+                        PasswordChar="•"
+                        PlaceholderText="Пароль"
+                        Text="{Binding VpnSocks5Password, Mode=TwoWay}" />
+                  </Grid>
+
+                  <TextBox
+                      MinHeight="82"
+                      AcceptsReturn="True"
+                      TextWrapping="Wrap"
+                      VerticalContentAlignment="Top"
+                      PlaceholderText="vless://, vmess://, trojan:// или полный JSON-конфиг Xray"
+                      Text="{Binding VpnXrayLink, Mode=TwoWay}"
+                      IsVisible="{Binding IsXrayVpnMode}" />
+                  <TextBox
+                      PlaceholderText="Путь к xray.exe (необязательно)"
+                      Text="{Binding VpnXrayExecutablePath, Mode=TwoWay}"
+                      IsVisible="{Binding IsVpnEnabled}" />
+                  <Button
+                      Classes="outline"
+                      Command="{Binding UpdateXrayCommand}"
+                      Content="Xray latest"
+                      IsEnabled="{Binding !IsBusy}"
+                      IsVisible="{Binding IsVpnEnabled}" />
+                </StackPanel>
               </Border>
 
               <Border Classes="settingsGroup">
@@ -646,7 +729,7 @@
                 Command="{Binding NewsCommand}">
               <Grid ColumnDefinitions="42,*">
                 <Border Classes="actionIcon">
-                  <TextBlock Text="★" />
+                  <TextBlock Classes="actionIconGlyph" Text="&#xE734;" />
                 </Border>
                 <StackPanel
                     Grid.Column="1"
@@ -663,7 +746,7 @@
                 Command="{Binding SettingsCommand}">
               <Grid ColumnDefinitions="42,*">
                 <Border Classes="actionIcon">
-                  <TextBlock Text="⚙" />
+                  <TextBlock Classes="actionIconGlyph" Text="&#xE713;" />
                 </Border>
                 <StackPanel
                     Grid.Column="1"
@@ -680,7 +763,7 @@
                 Command="{Binding AddonsCommand}">
               <Grid ColumnDefinitions="42,*">
                 <Border Classes="actionIcon">
-                  <TextBlock Text="+" />
+                  <TextBlock Classes="actionIconGlyph" Text="&#xF0E2;" />
                 </Border>
                 <StackPanel
                     Grid.Column="1"
@@ -699,7 +782,7 @@
                 ToolTip.Tip="{Binding Text.CharactersUnavailable}">
               <Grid ColumnDefinitions="42,*">
                 <Border Classes="actionIcon character">
-                  <TextBlock Text="P" />
+                  <TextBlock Classes="actionIconGlyph" Text="&#xE77B;" />
                 </Border>
                 <StackPanel Grid.Column="1" VerticalAlignment="Center">
                   <TextBlock Classes="actionTitle" Text="{Binding Text.Characters}" />
@@ -713,7 +796,7 @@
                 IsEnabled="{Binding !IsBusy}">
               <Grid ColumnDefinitions="42,*">
                 <Border Classes="actionIcon">
-                  <TextBlock Text="✓" />
+                  <TextBlock Classes="actionIconGlyph" Text="&#xE73E;" />
                 </Border>
                 <StackPanel
                     Grid.Column="1"
@@ -730,84 +813,325 @@
       </Grid>
 
       <Border Grid.Row="2" Classes="launchBar">
-        <Grid Margin="32,20" ColumnDefinitions="*,330,230" ColumnSpacing="16">
-          <StackPanel
-              VerticalAlignment="Center"
-              IsVisible="{Binding ShowStatus}"
-              Spacing="4">
-            <StackPanel Orientation="Horizontal" Spacing="9">
-              <Border Classes="statusDot" />
-              <TextBlock Classes="statusTitle" Text="{Binding StatusText}" />
-            </StackPanel>
-            <StackPanel Orientation="Horizontal" Margin="21,0,0,0" Spacing="8">
-              <TextBlock
-                  Classes="muted"
-                  VerticalAlignment="Center"
-                  IsVisible="{Binding HasErrorDetails}"
-                  Text="{Binding Text.ErrorLogMore}" />
+        <Grid Margin="32,8" ColumnDefinitions="*,360" ColumnSpacing="18">
+          <Grid RowDefinitions="50,56" RowSpacing="6">
+            <Border
+                Grid.Row="0"
+                IsVisible="{Binding ShowStatus}"
+                Classes="operationStatusPanel"
+                VerticalAlignment="Top"
+                HorizontalAlignment="Left">
+              <Grid RowDefinitions="Auto,Auto,Auto" RowSpacing="3">
+                <Grid ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="8">
+                  <Border Classes="statusDot" />
+                  <TextBlock
+                      Grid.Column="1"
+                      Classes="statusTitle"
+                      Text="{Binding StatusText}"
+                      TextTrimming="CharacterEllipsis" />
+                  <TextBlock
+                      Grid.Column="2"
+                      Classes="progressLabel"
+                      Text="{Binding ProgressSummary}" />
+                  <TextBlock
+                      Grid.Column="2"
+                      Classes="gameSessionText"
+                      IsVisible="{Binding ShowGameSessionStatus}"
+                      Text="{Binding GameSessionText}" />
+                  <Button
+                      Grid.Column="3"
+                      Padding="8,2"
+                      Classes="textButton"
+                      Command="{Binding CancelOperationCommand}"
+                      Content="{Binding Text.CancelOperation}"
+                      IsVisible="{Binding ShowProgress}" />
+                </Grid>
+                <Button
+                    Grid.Row="1"
+                    Classes="statusDetailButton"
+                    IsVisible="{Binding !ShowFileProgress}"
+                    Command="{Binding ShowErrorDetailsCommand}"
+                    IsEnabled="{Binding HasErrorDetails}"
+                    HorizontalAlignment="Stretch"
+                    HorizontalContentAlignment="Left"
+                    Background="Transparent"
+                    BorderThickness="0"
+                    Padding="0"
+                    ToolTip.Tip="{Binding Text.ErrorLogHint}">
+                  <TextBlock
+                      Classes="muted"
+                      Text="{Binding StatusDetail}"
+                      TextTrimming="CharacterEllipsis" />
+                </Button>
+                <ProgressBar
+                    Grid.Row="2"
+                    Height="5"
+                    Minimum="0"
+                    Maximum="100"
+                    Value="{Binding Progress}"
+                    IsVisible="{Binding ShowProgress}"
+                    IsIndeterminate="False" />
+                <Grid
+                    Grid.Row="1"
+                    RowDefinitions="Auto,Auto"
+                    RowSpacing="2"
+                    IsVisible="{Binding ShowFileProgress}">
+                  <TextBlock
+                      Classes="progressLabel"
+                      Text="{Binding FileProgressSummary}"
+                      TextTrimming="CharacterEllipsis" />
+                  <ProgressBar
+                      Grid.Row="1"
+                      Height="4"
+                      Minimum="0"
+                      Maximum="100"
+                      Value="{Binding FileProgress}"
+                      IsIndeterminate="False"
+                      Opacity="0.85" />
+                </Grid>
+              </Grid>
+            </Border>
+            <StackPanel
+                Grid.Row="1"
+                Orientation="Horizontal"
+                VerticalAlignment="Bottom"
+                HorizontalAlignment="Left"
+                Spacing="16">
+            <Border
+                x:Name="LogonStatusCard"
+                Classes="logonStatusCard"
+                VerticalAlignment="Bottom"
+                HorizontalAlignment="Left"
+                ToolTip.Tip="{Binding LogonStatusTooltip}">
+              <Grid ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="10">
+                <Border
+                    Grid.Column="0"
+                    Classes="logonStatusDot"
+                    Background="{Binding LogonStatusBrush}" />
+                <Button
+                    Grid.Column="1"
+                    Classes="logonHostButton"
+                    Command="{Binding ToggleWorldPingPanelCommand}">
+                  <StackPanel Spacing="1">
+                    <TextBlock Classes="logonStatusCaption" Text="BNet" />
+                    <TextBlock Classes="logonHost" Text="{Binding LogonHostText}" />
+                  </StackPanel>
+                </Button>
+                <Border Grid.Column="2" Classes="logonLatencyBadge">
+                  <TextBlock
+                      Classes="logonLatency"
+                      HorizontalAlignment="Center"
+                      VerticalAlignment="Center"
+                      Text="{Binding LogonLatencyText}" />
+                </Border>
               <Button
-                  Classes="statusDetailButton"
-                  Command="{Binding ShowErrorDetailsCommand}"
-                  IsEnabled="{Binding HasErrorDetails}"
-                  HorizontalAlignment="Stretch"
-                  HorizontalContentAlignment="Left"
-                  Background="Transparent"
-                  BorderThickness="0"
-                  Padding="0"
-                  ToolTip.Tip="{Binding Text.ErrorLogHint}">
-                <TextBlock
-                    Classes="muted"
-                    Text="{Binding StatusDetail}"
-                    TextTrimming="CharacterEllipsis" />
+                  Grid.Column="3"
+                  x:Name="LogonRefreshButton"
+                  Classes="logonRefresh"
+                  Click="OnLogonRefreshClick"
+                  IsEnabled="{Binding !IsLogonChecking}"
+                  ToolTip.Tip="{Binding Text.RefreshLogonStatus}">
+                <TextBlock Text="↻" />
               </Button>
+              </Grid>
+            </Border>
+            <Button
+                Classes="clientHealthButton"
+                Command="{Binding ShowClientDetailsCommand}">
+              <Border Classes="clientHealthCard">
+                <Grid RowDefinitions="Auto,Auto,Auto,Auto" RowSpacing="0">
+                  <TextBlock Classes="logonStatusCaption" Text="CLIENT" />
+                  <TextBlock
+                      Grid.Row="1"
+                      Classes="clientHealthStatus"
+                      Text="{Binding ClientHealthStatus}" />
+                  <TextBlock
+                      Grid.Row="2"
+                      Classes="clientHealthDetail"
+                      IsVisible="{Binding HasClientOperationSummary}"
+                      Text="{Binding LastClientOperationSummary}"
+                      TextTrimming="CharacterEllipsis" />
+                </Grid>
+              </Border>
+            </Button>
             </StackPanel>
-          </StackPanel>
+            <Popup
+                IsOpen="{Binding IsWorldPingOpen, Mode=TwoWay}"
+                Placement="Top"
+                PlacementTarget="{Binding #LogonStatusCard}"
+                VerticalOffset="-8">
+              <Border Classes="worldPingPopup">
+                <StackPanel Spacing="10">
+                  <Grid ColumnDefinitions="*,Auto,Auto,Auto" ColumnSpacing="8">
+                    <TextBlock Classes="worldPingTitle" Text="World latency" />
+                    <TextBlock
+                        Grid.Column="1"
+                        Classes="worldPingHint"
+                        Text="2s" />
+                    <Button
+                        Grid.Column="2"
+                        Classes="worldPingAction"
+                        Command="{Binding AutoRecommendNetworkCommand}"
+                        Content="AUTO" />
+                    <Button
+                        Grid.Column="3"
+                        Classes="worldPingAction"
+                        Command="{Binding ShowNetworkDiagnosticsCommand}"
+                        Content="DNS/TCP" />
+                  </Grid>
+                  <ItemsControl ItemsSource="{Binding WorldServerPings}">
+                    <ItemsControl.ItemTemplate>
+                      <DataTemplate x:DataType="vm:WorldServerPingViewModel">
+                        <Border
+                            Classes="worldPingRow"
+                            Classes.selected="{Binding IsSelected}">
+                          <Grid RowDefinitions="Auto,Auto" RowSpacing="6">
+                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                              <StackPanel Spacing="1">
+                                <TextBlock Classes="worldPingName" Text="{Binding Name}" />
+                                <TextBlock Classes="worldPingEndpoint" Text="{Binding Endpoint}" />
+                              </StackPanel>
+                              <TextBlock
+                                  Grid.Column="1"
+                                  Classes="worldPingLatency"
+                                  Text="{Binding LatencyText}" />
+                            </Grid>
+                            <ItemsControl
+                                Grid.Row="1"
+                                Classes="worldPingChart"
+                                ItemsSource="{Binding Samples}">
+                              <ItemsControl.ItemsPanel>
+                                <ItemsPanelTemplate>
+                                  <StackPanel Orientation="Horizontal" Spacing="3" />
+                                </ItemsPanelTemplate>
+                              </ItemsControl.ItemsPanel>
+                              <ItemsControl.ItemTemplate>
+                                <DataTemplate x:DataType="vm:WorldPingSampleViewModel">
+                                  <Border
+                                      Classes="worldPingSample"
+                                      Height="{Binding Height}"
+                                      Background="{Binding Brush}" />
+                                </DataTemplate>
+                              </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                          </Grid>
+                        </Border>
+                      </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                  </ItemsControl>
+                </StackPanel>
+              </Border>
+            </Popup>
+          </Grid>
 
           <StackPanel
               Grid.Column="1"
-              VerticalAlignment="Center"
-              IsVisible="{Binding ShowProgress}"
-              Spacing="9">
-            <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
-              <TextBlock Classes="progressLabel" Text="{Binding Text.ClientState}" />
+              VerticalAlignment="Bottom"
+              Spacing="6">
+            <TextBlock
+                Classes="launchContext"
+                Text="{Binding LaunchContextText}"
+                TextTrimming="CharacterEllipsis" />
+            <Grid ColumnDefinitions="*,54" ColumnSpacing="8">
+              <Button
+                  Classes="playMain"
+                  Classes.ready="{Binding IsClientReady}"
+                  Command="{Binding PlayCommand}"
+                  Content="{Binding PlayButtonText}"
+                  IsEnabled="{Binding !IsBusy}" />
               <Button
                   Grid.Column="1"
-                  Padding="8,2"
-                  Classes="textButton"
-                  Command="{Binding CancelOperationCommand}"
-                  Content="{Binding Text.CancelOperation}" />
-              <TextBlock Grid.Column="2" Classes="progressLabel" Text="{Binding ProgressSummary}" />
+                  Classes="playMenu"
+                  IsEnabled="{Binding !IsBusy}">
+                <Button.Flyout>
+                  <MenuFlyout>
+                    <MenuItem Header="{Binding Text.FullCheck}" Command="{Binding CheckFilesCommand}" />
+                    <MenuItem Header="{Binding Text.Repair}" Command="{Binding RepairCommand}" />
+                    <MenuItem Header="Launch x64" Command="{Binding Play64BitCommand}" />
+                    <MenuItem Header="Launch x86" Command="{Binding Play32BitCommand}" />
+                  </MenuFlyout>
+                </Button.Flyout>
+                <TextBlock Text="▾" />
+              </Button>
             </Grid>
-            <ProgressBar
-                Height="5"
-                Minimum="0"
-                Maximum="100"
-                Value="{Binding Progress}"
-                IsIndeterminate="False" />
-            <StackPanel IsVisible="{Binding ShowFileProgress}" Spacing="4">
-              <TextBlock
-                  Classes="progressLabel"
-                  Text="{Binding FileProgressSummary}"
-                  TextTrimming="CharacterEllipsis" />
-              <ProgressBar
-                  Height="4"
-                  Minimum="0"
-                  Maximum="100"
-                  Value="{Binding FileProgress}"
-                  IsIndeterminate="False"
-                  Opacity="0.85" />
-            </StackPanel>
           </StackPanel>
-
-          <Button
-              Grid.Column="2"
-              Classes="play"
-              Classes.ready="{Binding IsClientReady}"
-              Command="{Binding PlayCommand}"
-              Content="{Binding PlayButtonText}"
-              IsEnabled="{Binding !IsBusy}" />
         </Grid>
       </Border>
     </Grid>
+
+    <Border
+        Classes="compactShell"
+        IsVisible="{Binding IsCompactMode}">
+      <Grid
+          ColumnDefinitions="150,170,170,56,*,146"
+          ColumnSpacing="10"
+          VerticalAlignment="Center">
+        <StackPanel VerticalAlignment="Center" Spacing="-3">
+          <TextBlock Classes="compactBrand" Text="PANDAWOW" />
+          <TextBlock Classes="brandCaption" Text="COMPACT" />
+        </StackPanel>
+
+        <ComboBox
+            Grid.Column="1"
+            Classes="headerSelect compactHeaderSelect"
+            ItemsSource="{Binding Realms}"
+            SelectedItem="{Binding SelectedRealm, Mode=TwoWay}"
+            IsEnabled="{Binding HasRealms}"
+            PlaceholderText="{Binding Text.Realm}" />
+        <Button
+            Grid.Column="2"
+            Classes="compactAccount"
+            Command="{Binding LoginCommand}">
+          <TextBlock
+              Classes="accountLoginText"
+              Text="{Binding LoginButtonText}"
+              TextTrimming="CharacterEllipsis" />
+        </Button>
+        <Button
+            Grid.Column="3"
+            Classes="modeToggle compactModeToggle"
+            Command="{Binding ToggleCompactModeCommand}"
+            ToolTip.Tip="Full mode">
+          <Path
+              Width="18"
+              Height="18"
+              Data="M 5,9 L 5,5 L 9,5 M 19,9 L 19,5 L 15,5 M 5,15 L 5,19 L 9,19 M 19,15 L 19,19 L 15,19"
+              Stroke="#F5C36E"
+              StrokeThickness="1.6"
+              StrokeLineCap="Round"
+              StrokeJoin="Round" />
+        </Button>
+        <Border Grid.Column="4" Classes="compactStatusPanel">
+          <Grid RowDefinitions="Auto,Auto" RowSpacing="2">
+            <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8">
+              <Border Classes="statusDot" />
+              <TextBlock
+                  Grid.Column="1"
+                  Classes="statusTitle"
+                  Text="{Binding StatusText}"
+                  TextTrimming="CharacterEllipsis" />
+              <TextBlock
+                  Grid.Column="2"
+                  Classes="progressLabel"
+                  Text="{Binding LogonLatencyText}" />
+            </Grid>
+            <TextBlock
+                Grid.Row="1"
+                Classes="muted"
+                Text="{Binding StatusDetail}"
+                TextTrimming="CharacterEllipsis" />
+          </Grid>
+        </Border>
+
+        <Button
+            Grid.Column="5"
+            Classes="playMain compactPlayMain"
+            Classes.ready="{Binding IsClientReady}"
+            Command="{Binding PlayCommand}"
+            Content="{Binding PlayButtonText}"
+            IsEnabled="{Binding !IsBusy}"
+            ToolTip.Tip="{Binding LogonHostText}" />
+      </Grid>
+    </Border>
   </Grid>
 </Window>

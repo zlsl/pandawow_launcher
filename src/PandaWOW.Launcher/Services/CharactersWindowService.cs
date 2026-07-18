@@ -22,30 +22,26 @@ public sealed class CharactersWindowService(
 
     public void Show(Window owner)
     {
-        try
-        {
-            _ = new BridgeSavedVariablesScanner(databasePath).Scan(gameDirectory);
-        }
-        catch (Exception error)
-        {
-            Diagnostics.LauncherLog.Error(
-                "Characters",
-                "Could not refresh bridge data before opening characters.",
-                error);
-        }
-
         if (_window is not null)
         {
-            if (_window.DataContext is CharactersWindowViewModel existingViewModel)
-            {
-                existingViewModel.Refresh();
-            }
             _window.Activate();
             return;
         }
 
         try
         {
+            try
+            {
+                _ = new BridgeSavedVariablesScanner(databasePath).Scan(gameDirectory);
+            }
+            catch (Exception error)
+            {
+                Diagnostics.LauncherLog.Error(
+                    "Characters",
+                    "Could not refresh bridge data before opening characters.",
+                    error);
+            }
+
             var viewModel = new CharactersWindowViewModel(
                 repository,
                 itemIconService,

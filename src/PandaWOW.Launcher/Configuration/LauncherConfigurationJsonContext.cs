@@ -7,4 +7,5 @@ namespace PandaWOW.Launcher.Configuration;
     PropertyNameCaseInsensitive = true)]
 [JsonSerializable(typeof(LauncherConfiguration))]
 [JsonSerializable(typeof(LauncherAccountConfiguration))]
+[JsonSerializable(typeof(LauncherVpnConfiguration))]
 internal sealed partial class LauncherConfigurationJsonContext : JsonSerializerContext;

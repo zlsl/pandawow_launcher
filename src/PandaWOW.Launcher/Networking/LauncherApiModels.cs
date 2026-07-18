@@ -17,14 +17,20 @@ public sealed class LauncherDataDto
 public sealed class LauncherInfoDto
 {
     /// <summary>
-    /// Legacy metadata owned by the developers of the old launcher.
-    /// It is deserialized only to preserve and document the server contract.
-    /// This launcher must not use it for version checks or self-updates.
+    /// Version of the legacy companion launcher distributed by the old launcher
+    /// channel. Used during client updates to decide whether to refresh
+    /// <c>PandaWoWLauncher.exe</c> in the game directory.
+    /// Must not be used for version checks or self-updates of this launcher;
+    /// this project updates only via GitHub Releases.
     /// </summary>
     [JsonPropertyName("version")]
     public string LegacyLauncherVersion { get; init; } = string.Empty;
 
-    /// <inheritdoc cref="LegacyLauncherVersion"/>
+    /// <summary>
+    /// Download URL (relative or absolute) for the legacy companion launcher.
+    /// Resolved and downloaded into the game directory during client updates.
+    /// Must not be used to replace or self-update this launcher binary.
+    /// </summary>
     [JsonPropertyName("launcherUrl")]
     public string LegacyLauncherUrl { get; init; } = string.Empty;
 

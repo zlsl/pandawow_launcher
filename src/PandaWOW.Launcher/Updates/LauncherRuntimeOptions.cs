@@ -34,5 +34,7 @@ public sealed class LauncherRuntimeOptions(
 
     public bool TransferGameData { get; set; } = configuration.TransferGameData;
 
+    public bool BridgeAddonDebug { get; set; } = configuration.BridgeAddonDebug;
+
     public string? SelectedRealm { get; set; } = configuration.SelectedRealm;
 }

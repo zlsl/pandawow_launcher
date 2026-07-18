@@ -5,6 +5,7 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:bridge="using:PandaWOW.Launcher.Bridge"
     xmlns:controls="using:PandaWOW.Launcher.Views"
+    xmlns:views="using:PandaWOW.Launcher.Views"
     xmlns:vm="using:PandaWOW.Launcher.ViewModels"
     Title="Персонажи · PandaWOW"
     Icon="avares://PandaWOW.Launcher/Assets/app.ico"
@@ -14,6 +15,10 @@
     MinHeight="720"
     Background="#0B0F17"
     WindowStartupLocation="CenterOwner">
+
+  <Window.Resources>
+    <views:ChatMessagesToInlinesConverter x:Key="ChatMessagesToInlinesConverter" />
+  </Window.Resources>
 
   <Window.DataTemplates>
     <DataTemplate DataType="vm:EquipmentSlotViewModel">
@@ -372,6 +377,186 @@
 
               <TabItem Header="Заметки">
                 <ContentControl Content="{Binding CharacterNotes}" Margin="18" />
+              </TabItem>
+
+              <TabItem Header="Сообщения">
+                <Grid Margin="18" RowDefinitions="Auto,*">
+                  <TextBlock
+                      Margin="4,0,4,12"
+                      Classes="charactersSectionLabel"
+                      Text="{Binding ChatSummaryText}" />
+                  <TabControl Grid.Row="1" Classes="characterTabs">
+                    <TabItem Header="Общий чат">
+                      <ScrollViewer
+                          Classes="chatPanel"
+                          ScrollChanged="OnWorldChatScrollChanged">
+                        <SelectableTextBlock
+                            Margin="2,14,2,2"
+                            Classes="chatMessage"
+                            TextWrapping="Wrap"
+                            Inlines="{Binding WorldMessages, Converter={StaticResource ChatMessagesToInlinesConverter}}" />
+                      </ScrollViewer>
+                    </TabItem>
+
+                    <TabItem Header="Личные">
+                      <Grid Margin="2,14,2,2" ColumnDefinitions="260,*" ColumnSpacing="14">
+                        <ListBox
+                            Classes="chatList"
+                            ItemsSource="{Binding WhisperConversations}"
+                            SelectedItem="{Binding SelectedWhisperConversation, Mode=TwoWay}">
+                          <ListBox.ItemTemplate>
+                            <DataTemplate x:DataType="bridge:BridgeWhisperConversationRecord">
+                              <StackPanel Margin="4" Spacing="3">
+                                <TextBlock Classes="dataName" Text="{Binding Title}" />
+                                <TextBlock Classes="dataMeta" Text="{Binding Summary}" />
+                              </StackPanel>
+                            </DataTemplate>
+                          </ListBox.ItemTemplate>
+                        </ListBox>
+                        <ScrollViewer
+                            Grid.Column="1"
+                            Classes="chatPanel"
+                            ScrollChanged="OnWhisperChatScrollChanged">
+                          <SelectableTextBlock
+                              Classes="chatMessage"
+                              TextWrapping="Wrap"
+                              Inlines="{Binding SelectedWhisperMessages, Converter={StaticResource ChatMessagesToInlinesConverter}}" />
+                        </ScrollViewer>
+                      </Grid>
+                    </TabItem>
+
+                    <TabItem Header="Сессии">
+                      <Grid Margin="2,14,2,2" ColumnDefinitions="320,*" ColumnSpacing="14">
+                        <ListBox
+                            Classes="chatList"
+                            ItemsSource="{Binding ChatSessions}"
+                            SelectedItem="{Binding SelectedChatSession, Mode=TwoWay}">
+                          <ListBox.ItemTemplate>
+                            <DataTemplate x:DataType="bridge:BridgeChatSessionRecord">
+                              <StackPanel Margin="4" Spacing="3">
+                                <TextBlock Classes="dataName" Text="{Binding Title}" TextWrapping="Wrap" />
+                                <TextBlock Classes="dataMeta" Text="{Binding Summary}" TextWrapping="Wrap" />
+                              </StackPanel>
+                            </DataTemplate>
+                          </ListBox.ItemTemplate>
+                        </ListBox>
+                        <ScrollViewer
+                            Grid.Column="1"
+                            Classes="chatPanel"
+                            ScrollChanged="OnSessionChatScrollChanged">
+                          <SelectableTextBlock
+                              Classes="chatMessage"
+                              TextWrapping="Wrap"
+                              Inlines="{Binding SelectedSessionMessages, Converter={StaticResource ChatMessagesToInlinesConverter}}" />
+                        </ScrollViewer>
+                      </Grid>
+                    </TabItem>
+                    <TabItem Header="Поиск">
+                      <Grid Margin="2,14,2,2" RowDefinitions="Auto,*" RowSpacing="12">
+                        <Grid ColumnDefinitions="2*,*,120,120,Auto" ColumnSpacing="8">
+                          <TextBox PlaceholderText="Текст сообщения" Text="{Binding ChatSearchText, Mode=TwoWay}" />
+                          <TextBox Grid.Column="1" PlaceholderText="Ник" Text="{Binding ChatSearchSender, Mode=TwoWay}" />
+                          <TextBox Grid.Column="2" PlaceholderText="От dd.MM.yyyy" Text="{Binding ChatSearchFrom, Mode=TwoWay}" />
+                          <TextBox Grid.Column="3" PlaceholderText="До dd.MM.yyyy" Text="{Binding ChatSearchTo, Mode=TwoWay}" />
+                          <Button Grid.Column="4" Classes="searchButton" Command="{Binding ChatSearchCommand}" Content="Search" />
+                        </Grid>
+                        <Grid Grid.Row="1" ColumnDefinitions="170,*" ColumnSpacing="14">
+                          <StackPanel Spacing="8">
+                            <TextBlock Classes="charactersSectionLabel" Text="Каналы" />
+                            <CheckBox Content="world / say / yell" IsChecked="{Binding IncludeWorldChat, Mode=TwoWay}" />
+                            <CheckBox Content="личка" IsChecked="{Binding IncludeWhisperChat, Mode=TwoWay}" />
+                            <CheckBox Content="гильдия" IsChecked="{Binding IncludeGuildChat, Mode=TwoWay}" />
+                            <CheckBox Content="party / raid / instance" IsChecked="{Binding IncludeRaidChat, Mode=TwoWay}" />
+                            <TextBlock Classes="dataMeta" Text="{Binding ChatSearchStatus}" TextWrapping="Wrap" />
+                          </StackPanel>
+                          <ScrollViewer Grid.Column="1" Classes="chatPanel">
+                            <ItemsControl ItemsSource="{Binding ChatSearchResults}">
+                              <ItemsControl.ItemTemplate>
+                                <DataTemplate x:DataType="bridge:BridgeChatSearchResultRecord">
+                                  <Border Classes="summaryCard compactChatRow" Margin="0,0,0,6">
+                                    <Grid ColumnDefinitions="132,130,*,116" ColumnSpacing="10">
+                                      <TextBlock Classes="dataMeta" Text="{Binding ContextText}" TextTrimming="CharacterEllipsis" />
+                                      <TextBlock
+                                          Grid.Column="1"
+                                          Classes="dataName"
+                                          Foreground="{Binding SenderColor}"
+                                          Text="{Binding Message.SenderText}"
+                                          TextTrimming="CharacterEllipsis" />
+                                      <TextBlock
+                                          Grid.Column="2"
+                                          Classes="dataMeta"
+                                          Text="{Binding Message.Message}"
+                                          TextTrimming="CharacterEllipsis" />
+                                      <TextBlock Grid.Column="3" Classes="dataMeta" Text="{Binding OccurredText}" />
+                                    </Grid>
+                                  </Border>
+                                </DataTemplate>
+                              </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                          </ScrollViewer>
+                        </Grid>
+                      </Grid>
+                    </TabItem>
+                    <TabItem Header="World authors">
+                      <ScrollViewer Margin="2,14,2,2">
+                        <ItemsControl ItemsSource="{Binding WorldAuthors}">
+                          <ItemsControl.ItemTemplate>
+                            <DataTemplate x:DataType="bridge:BridgeWorldAuthorRecord">
+                              <Border Classes="summaryCard compactAuthorRow" Margin="0,0,0,6">
+                                <Grid ColumnDefinitions="170,180,*,64" ColumnSpacing="12">
+                                  <TextBlock
+                                      Classes="dataName"
+                                      Foreground="{Binding ClassColor}"
+                                      Text="{Binding Name}"
+                                      TextTrimming="CharacterEllipsis" />
+                                  <TextBlock Grid.Column="1" Classes="dataMeta" Text="{Binding MetaText}" TextTrimming="CharacterEllipsis" />
+                                  <TextBlock Grid.Column="2" Classes="dataMeta" Text="{Binding LastMessage}" TextTrimming="CharacterEllipsis" />
+                                  <TextBlock
+                                      Grid.Column="3"
+                                      Classes="dataName"
+                                      HorizontalAlignment="Right"
+                                      Text="{Binding MessageCount}" />
+                                </Grid>
+                              </Border>
+                            </DataTemplate>
+                          </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                      </ScrollViewer>
+                    </TabItem>
+                  </TabControl>
+                </Grid>
+              </TabItem>
+
+              <TabItem Header="Timeline">
+                <Grid Margin="18" RowDefinitions="Auto,*" RowSpacing="12">
+                  <TextBlock
+                      Margin="4,0,4,0"
+                      Classes="charactersSectionLabel"
+                      Text="Временная шкала персонажа: снимки Bridge, PvP, заметки и экипировка" />
+                  <ScrollViewer Grid.Row="1">
+                    <ItemsControl ItemsSource="{Binding CharacterTimeline}">
+                      <ItemsControl.ItemTemplate>
+                        <DataTemplate x:DataType="vm:CharacterTimelineItemViewModel">
+                          <Grid ColumnDefinitions="92,140,190,*" ColumnSpacing="12" Margin="0,0,0,10">
+                            <TextBlock Classes="dataMeta" Text="{Binding Lane}" />
+                            <TextBlock Grid.Column="1" Classes="dataMeta" Text="{Binding OccurredText}" />
+                            <Border
+                                Grid.Column="2"
+                                Height="18"
+                                Width="{Binding BarWidth}"
+                                HorizontalAlignment="Left"
+                                Background="{Binding Color}"
+                                CornerRadius="4" />
+                            <StackPanel Grid.Column="3" Spacing="2">
+                              <TextBlock Classes="dataName" Text="{Binding Title}" />
+                              <TextBlock Classes="dataMeta" Text="{Binding Detail}" TextWrapping="Wrap" />
+                            </StackPanel>
+                          </Grid>
+                        </DataTemplate>
+                      </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                  </ScrollViewer>
+                </Grid>
               </TabItem>
 
               <TabItem Header="PvP">

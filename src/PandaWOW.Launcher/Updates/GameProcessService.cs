@@ -6,6 +6,7 @@ public sealed class GameProcessService
 {
     private readonly object _sync = new();
     private Process? _process;
+    private IDisposable? _sidecar;
 
     public event EventHandler<GameProcessChangedEventArgs>? ProcessChanged;
 
@@ -23,7 +24,8 @@ public sealed class GameProcessService
     public Process Start(
         string gameDirectory,
         bool use32BitClient,
-        string? launchArguments = null)
+        string? launchArguments = null,
+        IDisposable? sidecar = null)
     {
         lock (_sync)
         {
@@ -88,13 +90,25 @@ public sealed class GameProcessService
             }
         }
 
-        var process = Process.Start(startInfo)
+        Process process;
+        try
+        {
+            process = Process.Start(startInfo)
                       ?? throw new InvalidOperationException(
                           "Не удалось запустить игровой процесс.");
+        }
+        catch
+        {
+            sidecar?.Dispose();
+            throw;
+        }
+
         lock (_sync)
         {
             _process?.Dispose();
+            _sidecar?.Dispose();
             _process = process;
+            _sidecar = sidecar;
         }
         process.Exited += OnProcessExited;
         process.EnableRaisingEvents = true;
@@ -126,6 +140,8 @@ public sealed class GameProcessService
             if (ReferenceEquals(_process, process))
             {
                 _process = null;
+                _sidecar?.Dispose();
+                _sidecar = null;
                 wasCurrent = true;
             }
         }
@@ -133,6 +149,7 @@ public sealed class GameProcessService
         {
             return;
         }
+
         process.Exited -= OnProcessExited;
         process.Dispose();
         ProcessChanged?.Invoke(
